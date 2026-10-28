@@ -81,6 +81,7 @@ Browser tabs belong to the host environment so you and your agents share them fr
 - **Disable preview tunnel**: Turn off **Settings → Sharing & access → Preview tunnel** on the host (or via [managed policy](./managed-policy.md#other-capabilities)) to disable port forwarding and **Open on this device** (streamed tabs continue working).
 - **Take control**: Click **Take control** before typing into an agent's tab, and release control when done.
 - **Local servers**: T3 Code lists listening ports from your terminals and agents as `http://localhost:<port>` (set a script's **Preview URL** for HTTPS or subpaths). Disable discovery with `T3CODE_PORT_DISCOVERY=0`.
+- **Custom browser executable**: Set `T3CODE_SERVER_BROWSER_EXECUTABLE` to an absolute executable path before starting T3 to use a host-installed Chromium browser instead of downloading the bundled headless shell.
 
 ### Browser host setup
 
