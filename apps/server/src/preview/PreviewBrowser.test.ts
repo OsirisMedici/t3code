@@ -77,6 +77,7 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
     readonly version?: string;
     readonly archive?: Buffer;
     readonly sha256?: string;
+    readonly env?: NodeJS.ProcessEnv;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -99,6 +100,7 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
   }).pipe(
     Effect.provideService(HostProcess.Platform, hostPlatform),
     Effect.provideService(HostProcess.Architecture, "x64"),
+    Effect.provideService(HostProcess.Environment, options.env ?? {}),
     Effect.provideService(
       HttpClient.HttpClient,
       HttpClient.make((request) =>
@@ -117,6 +119,81 @@ const makeHarness = Effect.fn("test.makePreviewBrowser")(function* (
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser", (it) => {
+  it.effect("uses a configured browser without downloading the bundled shell", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-custom-browser-test-" });
+      const configured = path.join(directory, "custom Chrome");
+      yield* fs.writeFileString(configured, "#!/bin/sh\n");
+      yield* fs.chmod(configured, 0o755);
+      const { browser, requests } = yield* makeHarness({
+        env: { T3CODE_SERVER_BROWSER_EXECUTABLE: `  ${configured}  ` },
+      });
+
+      expect(yield* browser.installed).toEqual(Option.some(configured));
+      expect(yield* browser.executable).toBe(configured);
+      expect(requests).toEqual([]);
+    }),
+  );
+
+  it.effect.each([{ name: "missing" }, { name: "directory" }, { name: "relative" }])(
+    "rejects a $name browser override without downloading a fallback",
+    (testCase) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-custom-browser-test-" });
+        const configured =
+          testCase.name === "relative"
+            ? "relative-browser"
+            : testCase.name === "directory"
+              ? directory
+              : path.join(directory, "missing-browser");
+        const { browser, requests } = yield* makeHarness({
+          env: { T3CODE_SERVER_BROWSER_EXECUTABLE: configured },
+        });
+
+        expect(yield* browser.installed).toEqual(Option.none());
+        const error = yield* browser.executable.pipe(Effect.flip);
+        expect(error._tag).toBe("PreviewBrowserInstallError");
+        expect(error.message).toContain("T3CODE_SERVER_BROWSER_EXECUTABLE");
+        expect(requests).toEqual([]);
+      }),
+  );
+
+  it.effect("rejects a non-executable override without downloading a fallback", () =>
+    Effect.gen(function* () {
+      if (hostPlatform === "win32") return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-custom-browser-test-" });
+      const configured = path.join(directory, "not-executable");
+      yield* fs.writeFileString(configured, "#!/bin/sh\n");
+      yield* fs.chmod(configured, 0o644);
+      const { browser, requests } = yield* makeHarness({
+        env: { T3CODE_SERVER_BROWSER_EXECUTABLE: configured },
+      });
+
+      expect(yield* browser.installed).toEqual(Option.none());
+      const error = yield* browser.executable.pipe(Effect.flip);
+      expect(error._tag).toBe("PreviewBrowserInstallError");
+      expect(error.message).toContain("T3CODE_SERVER_BROWSER_EXECUTABLE");
+      expect(requests).toEqual([]);
+    }),
+  );
+
+  it.effect("treats a blank override as the bundled browser", () =>
+    Effect.gen(function* () {
+      const { browser, requests } = yield* makeHarness({
+        env: { T3CODE_SERVER_BROWSER_EXECUTABLE: "  " },
+      });
+
+      expect(yield* browser.executable).toContain(executableName);
+      expect(requests).toHaveLength(1);
+    }),
+  );
+
   it.effect("retains another version when installing 1.2.3", () =>
     Effect.gen(function* () {
       const current = "1.2.3";
