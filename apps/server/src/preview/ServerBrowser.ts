@@ -468,7 +468,7 @@ interface ViewerState {
   paused: boolean;
   scrolledAt: number;
 
-  requestedSize: { width: number; height: number; order: number } | null;
+  requestedSize: { width: number; height: number } | null;
 }
 
 interface EncoderWindow {
@@ -528,6 +528,7 @@ interface ServerTab {
   usedAt: number;
   readonly viewers: Set<ViewerState>;
   viewerAttached: PromiseWithResolvers<void> | null;
+  sizeViewer: ViewerState | null;
   readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
@@ -811,7 +812,6 @@ const make = Effect.gen(function* () {
   >();
   const closedSessions = new Set<string>();
   let hostConnectionId: string | null = null;
-  let viewerResizeOrder = 0;
 
   const contextsProvider = yield* ServerBrowserContextsProvider;
   const contexts = contextsProvider.create({
@@ -1233,16 +1233,14 @@ const make = Effect.gen(function* () {
   const applySetting = async (tab: ServerTab, setting: PreviewViewportSetting) => {
     tab.setting = setting;
 
-    const latest = [...tab.viewers]
-      .map((viewer) => viewer.requestedSize)
-      .filter((requested) => requested !== null)
-      .sort((left, right) => right.order - left.order)[0];
+    const selected = tab.sizeViewer?.requestedSize ?? null;
     if (tab.desktop) {
       tab.desktopSetting = setting;
-      offerViewerSize(tab, setting._tag === "fill" ? (latest ?? null) : null);
+      offerViewerSize(tab, setting._tag === "fill" ? selected : null);
       return;
     }
-    const size = fixedViewportSize(setting) ?? latest ?? UNATTACHED_FILL_VIEWPORT;
+    const size =
+      fixedViewportSize(setting) ?? selected ?? tab.page.viewportSize() ?? UNATTACHED_FILL_VIEWPORT;
     await tab.page.setViewportSize({ width: size.width, height: size.height });
     await applyZoom(tab);
     await broadcastViewport(tab);
@@ -1470,6 +1468,7 @@ const make = Effect.gen(function* () {
       usedAt: Date.now(),
       viewers: new Set(),
       viewerAttached: null,
+      sizeViewer: null,
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
@@ -3707,10 +3706,19 @@ const make = Effect.gen(function* () {
         }
         return;
       case "resize": {
+        if (!tab.viewers.has(viewer)) return;
         const width = Math.min(Math.round(num(message.width)), 3840);
         const height = Math.min(Math.round(num(message.height)), 2160);
         if (width < 100 || height < 100) return;
-        viewer.requestedSize = { width, height, order: ++viewerResizeOrder };
+        viewer.requestedSize = { width, height };
+        // Keep one sizing viewer across handoffs; passive viewers must not fight over layout.
+        if (tab.control.controller === viewer.id || tab.sizeViewer === null)
+          tab.sizeViewer = viewer;
+        if (
+          tab.sizeViewer !== viewer ||
+          (tab.control.controller !== null && tab.control.controller !== viewer.id)
+        )
+          return;
         if (tab.setting._tag !== "fill") return;
         if (tab.desktop) {
           offerViewerSize(tab, { width, height });
@@ -4023,7 +4031,26 @@ const make = Effect.gen(function* () {
             viewer.requestedSize = null;
           });
           tab.viewers.delete(viewer);
-          if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
+          try {
+            await tab.control.system(async () => {
+              if (tab.sizeViewer === viewer) {
+                tab.sizeViewer =
+                  [...tab.viewers].find((candidate) => candidate.requestedSize !== null) ?? null;
+                if (
+                  tab.setting._tag === "fill" &&
+                  (tab.sizeViewer || (tab.desktop && !tab.closing))
+                )
+                  await applySetting(tab, tab.setting);
+              } else if (tab.desktop && !tab.closing) {
+                await applySetting(tab, tab.setting);
+              }
+            });
+          } catch {
+            if (tab.sizeViewer === viewer) {
+              tab.sizeViewer =
+                [...tab.viewers].find((candidate) => candidate.requestedSize !== null) ?? null;
+            }
+          }
           broadcastControl(tab);
           reportLiveTabs();
         }),
@@ -4199,6 +4226,8 @@ const make = Effect.gen(function* () {
                 ...(typeof message.username === "string" ? { username: message.username } : {}),
                 ...(typeof message.password === "string" ? { password: message.password } : {}),
               });
+            } else if (message.type === "resize") {
+              await tab.control.system(() => dispatchViewerInput(tab, session, viewer, message));
             } else {
               const dispatch = async (input: Record<string, unknown>) => {
                 await dispatchViewerInput(tab, session, viewer, input);
