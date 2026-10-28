@@ -4191,3 +4191,52 @@ it.effect("a popup that loaded before it was adopted reports success", () =>
     }),
   ).pipe(Effect.provide(layer)),
 );
+
+it.live("keeps one fill-size viewer until control or connection changes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const first = yield* browser.attachViewer(viewerInput(tabId, true));
+      const secondScope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
+        Scope.close(scope, Exit.void),
+      );
+      const second = yield* browser
+        .attachViewer(viewerInput(tabId, true))
+        .pipe(Effect.provideService(Scope.Scope, secondScope));
+      const page = contexts[0]!.page;
+      const firstSize = { width: 720, height: 1000 };
+      const secondSize = { width: 1000, height: 600 };
+      yield* first.input({ type: "resize", ...firstSize });
+      yield* second.input({ type: "resize", ...secondSize });
+      expect(page.viewportSize()).toEqual(firstSize);
+      yield* second.input({ type: "takeControl" });
+      yield* second.input({ type: "resize", ...secondSize });
+      yield* first.input({ type: "resize", width: 750, height: 1100 });
+      expect(page.viewportSize()).toEqual(secondSize);
+      yield* second.input({ type: "releaseControl" });
+      yield* first.input({ type: "resize", ...firstSize });
+      expect(page.viewportSize()).toEqual(secondSize);
+      yield* Scope.close(secondScope, Exit.void);
+      expect(page.viewportSize()).toEqual(firstSize);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("does not let a watching panel resize an explicitly sized viewport", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "resize",
+        input: { mode: "freeform", width: 390, height: 844 },
+      });
+      yield* viewer.input({ type: "resize", width: 720, height: 1000 });
+      expect(contexts[0]!.page.viewportSize()).toEqual({ width: 390, height: 844 });
+      yield* broker.invoke({ scope, tabId, operation: "resize", input: { mode: "fill" } });
+      expect(contexts[0]!.page.viewportSize()).toEqual({ width: 720, height: 1000 });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
