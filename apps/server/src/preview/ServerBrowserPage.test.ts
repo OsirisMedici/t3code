@@ -576,6 +576,7 @@ describe("server browser click", () => {
     await expect(ServerBrowserPage.click(page, { selector: "#save" })).resolves.toEqual({
       x: 10,
       y: 10,
+      target: { x: 0, y: 0, width: 20, height: 20 },
     });
     expect(clicks).toHaveLength(1);
   });

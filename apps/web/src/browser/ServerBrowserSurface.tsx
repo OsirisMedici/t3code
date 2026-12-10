@@ -36,7 +36,7 @@ import {
 } from "react";
 import { msg, T, useGT, useMessages } from "gt-react";
 
-import { AgentCursorMark } from "~/components/preview/AgentBrowserCursor";
+import { AgentCursorMark, type AgentCursorTarget } from "~/components/preview/AgentBrowserCursor";
 import { CommandBlock } from "~/components/CommandBlock";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
@@ -1260,6 +1260,7 @@ interface AgentCursorPlacement {
   readonly sequence: number;
   readonly left: number;
   readonly top: number;
+  readonly target?: AgentCursorTarget;
 }
 
 function placeAgentCursor(
@@ -1272,10 +1273,23 @@ function placeAgentCursor(
   const fit = Math.min(box.width / canvas.width, box.height / canvas.height);
   const width = canvas.width * fit;
   const height = canvas.height * fit;
+  const scaleX = width / viewport.width;
+  const scaleY = height / viewport.height;
+  const left = (box.width - width) / 2;
+  const top = (box.height - height) / 2;
+  const { target } = pointer;
   return {
     phase: pointer.phase,
     sequence: pointer.sequence,
-    left: (box.width - width) / 2 + (pointer.x * width) / viewport.width,
-    top: (box.height - height) / 2 + (pointer.y * height) / viewport.height,
+    left: left + pointer.x * scaleX,
+    top: top + pointer.y * scaleY,
+    ...(target && {
+      target: {
+        left: left + target.x * scaleX,
+        top: top + target.y * scaleY,
+        width: target.width * scaleX,
+        height: target.height * scaleY,
+      },
+    }),
   };
 }

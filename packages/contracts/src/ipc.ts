@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
+import type { PreviewPointerTarget } from "./desktopBrowser.ts";
 
 import { SnapShotSource } from "./chatAttachment.ts";
 import { EnvironmentId, PortSchema, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -648,6 +649,7 @@ export interface DesktopPreviewPointerEvent {
   phase: "move" | "click";
   x: number;
   y: number;
+  target?: PreviewPointerTarget | undefined;
   sequence: number;
   createdAt: string;
 }

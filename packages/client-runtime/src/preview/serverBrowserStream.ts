@@ -3,6 +3,7 @@ import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
+  type PreviewPointerTarget,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
@@ -177,6 +178,13 @@ export interface PreviewStreamSelectMenu {
   readonly height: number;
 }
 
+const isPointerTarget = (value: unknown): value is PreviewPointerTarget =>
+  typeof value === "object" &&
+  value !== null &&
+  ["x", "y", "width", "height"].every((key) =>
+    Number.isFinite((value as Record<string, unknown>)[key]),
+  );
+
 const isSelectMenuOptions = (value: unknown): value is PreviewStreamSelectMenu["options"] =>
   Array.isArray(value) &&
   value.every(
@@ -197,6 +205,7 @@ export interface PreviewStreamPointer {
   readonly phase: "move" | "click";
   readonly x: number;
   readonly y: number;
+  readonly target?: PreviewPointerTarget;
   readonly sequence: number;
 }
 
@@ -345,6 +354,7 @@ export function createPreviewStreamClient(
         multiple,
         accept,
         phase,
+        target: pointerTarget,
         sequence,
         tabId,
         options,
@@ -393,7 +403,13 @@ export function createPreviewStreamClient(
         typeof y === "number" &&
         typeof sequence === "number"
       ) {
-        events.onPointer?.({ phase, x, y, sequence });
+        events.onPointer?.({
+          phase,
+          x,
+          y,
+          ...(isPointerTarget(pointerTarget) && { target: pointerTarget }),
+          sequence,
+        });
       } else if (type === "popup" && typeof tabId === "string") {
         events.onPopup?.(tabId);
       } else if (type === "clipboard" && typeof text === "string") {

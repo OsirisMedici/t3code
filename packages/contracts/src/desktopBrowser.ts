@@ -2,6 +2,15 @@ import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 
+/** The element an agent pointer aims at, as a box in page CSS pixels. */
+export const PreviewPointerTarget = Schema.Struct({
+  x: Schema.Finite,
+  y: Schema.Finite,
+  width: Schema.Finite,
+  height: Schema.Finite,
+});
+export type PreviewPointerTarget = typeof PreviewPointerTarget.Type;
+
 const TabKey = {
   threadId: TrimmedNonEmptyString,
   tabId: TrimmedNonEmptyString,
@@ -37,6 +46,7 @@ export const DesktopBrowserCommand = Schema.Union([
     phase: Schema.Literals(["move", "click"]),
     x: Schema.Finite,
     y: Schema.Finite,
+    target: Schema.optional(PreviewPointerTarget),
   }),
   /** The size a streamed viewer asks for; the page takes it only while no desktop window shows it. */
   Schema.Struct({

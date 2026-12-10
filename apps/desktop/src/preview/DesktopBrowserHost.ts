@@ -5,6 +5,7 @@ import {
   DesktopBrowserEvent,
   type DesktopBrowserEvent as DesktopBrowserEventType,
   type PreviewAutomationLoadError,
+  type PreviewPointerTarget,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodePath from "node:path";
@@ -223,6 +224,7 @@ export class DesktopBrowserHost extends Context.Service<
       readonly phase: "move" | "click";
       readonly x: number;
       readonly y: number;
+      readonly target?: PreviewPointerTarget;
     }>;
     /** Whether a guest needs its frames painted while the panel hides it. */
     readonly painting: Stream.Stream<{
@@ -243,6 +245,7 @@ export const make = Effect.gen(function* () {
     readonly phase: "move" | "click";
     readonly x: number;
     readonly y: number;
+    readonly target?: PreviewPointerTarget;
   }>(16);
   const painting = yield* PubSub.unbounded<{
     readonly key: DesktopBrowserTabKey;
@@ -1005,8 +1008,16 @@ export const make = Effect.gen(function* () {
       const tab = tabs.get(keyOf(command.value));
       if (!tab) return;
       if (command.value.type === "pointer") {
-        const { threadId, tabId, phase, x, y } = command.value;
-        runFork(PubSub.publish(pointers, { key: { threadId, tabId }, phase, x, y }));
+        const { threadId, tabId, phase, x, y, target } = command.value;
+        runFork(
+          PubSub.publish(pointers, {
+            key: { threadId, tabId },
+            phase,
+            x,
+            y,
+            ...(target && { target }),
+          }),
+        );
         return;
       }
       if (command.value.type === "release") {

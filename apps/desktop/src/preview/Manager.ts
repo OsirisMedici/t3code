@@ -26,6 +26,7 @@ import type {
   DesktopPreviewTabDefaults,
   PreviewForwardedShortcut,
   PreviewAutomationLoadError,
+  PreviewPointerTarget,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
@@ -3779,6 +3780,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     readonly phase: "move" | "click";
     readonly x: number;
     readonly y: number;
+    readonly target?: PreviewPointerTarget;
   }) {
     const tab = [...(yield* SynchronizedRef.get(tabsRef)).values()].find(
       (candidate) =>
@@ -3791,6 +3793,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       phase: pointer.phase,
       x: pointer.x,
       y: pointer.y,
+      ...(pointer.target && { target: pointer.target }),
       sequence: ++pointerSequence,
       createdAt: yield* currentIso,
     };

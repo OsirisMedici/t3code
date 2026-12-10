@@ -7,6 +7,7 @@ import {
   DesktopBrowserEvent,
   type DesktopBrowserCommand as DesktopBrowserCommandType,
   type PreviewAutomationLoadError,
+  type PreviewPointerTarget,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -54,7 +55,12 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly endpoint: (key: DesktopTabKey) => Effect.Effect<string, never, Scope.Scope>;
     readonly pointer: (
       key: DesktopTabKey,
-      pointer: { readonly phase: "move" | "click"; readonly x: number; readonly y: number },
+      pointer: {
+        readonly phase: "move" | "click";
+        readonly x: number;
+        readonly y: number;
+        readonly target?: PreviewPointerTarget;
+      },
     ) => Effect.Effect<void>;
     readonly viewerSize: (
       key: DesktopTabKey,

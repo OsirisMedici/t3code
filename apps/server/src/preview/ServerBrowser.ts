@@ -42,6 +42,7 @@ import {
   PreviewClearProfileError,
   type PreviewEvent,
   type PreviewNavStatus,
+  type PreviewPointerTarget,
   type PreviewSessionSnapshot,
   type PreviewViewportSetting,
   ThreadId,
@@ -347,6 +348,7 @@ export type ServerBrowserViewerOutput =
       readonly phase: "move" | "click";
       readonly x: number;
       readonly y: number;
+      readonly target?: PreviewPointerTarget;
       readonly sequence: number;
     }
   | {
@@ -2835,7 +2837,7 @@ const make = Effect.gen(function* () {
   let pointerSequence = 0;
   const pointerFor =
     (tab: ServerTab): ServerBrowserPage.PointerReporter =>
-    async ({ x, y }, phase) => {
+    async ({ x, y, target }, phase) => {
       const encoder = tab.recording?.encoder;
       const hasActiveViewer = [...tab.viewers].some((viewer) => !viewer.paused);
 
@@ -2843,13 +2845,21 @@ const make = Effect.gen(function* () {
       const show = (next: "move" | "click") => {
         const sequence = ++pointerSequence;
         for (const viewer of tab.viewers) {
-          if (!viewer.paused) viewer.push({ _tag: "pointer", phase: next, x, y, sequence });
+          if (!viewer.paused)
+            viewer.push({
+              _tag: "pointer",
+              phase: next,
+              x,
+              y,
+              ...(target && { target }),
+              sequence,
+            });
         }
         if (tab.desktop)
           runFork(
             desktopChannel.pointer(
               { threadId: tab.threadId, tabId: tab.tabId },
-              { phase: next, x, y },
+              { phase: next, x, y, ...(target && { target }) },
             ),
           );
         void encoder

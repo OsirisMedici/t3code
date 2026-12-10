@@ -19,6 +19,7 @@ import {
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
+  type PreviewPointerTarget,
 } from "@t3tools/contracts";
 import { constVoid } from "effect/Function";
 import * as Schema from "effect/Schema";
@@ -158,7 +159,7 @@ const targetLocator = (
 };
 
 export type PointerReporter = (
-  point: { readonly x: number; readonly y: number },
+  point: { readonly x: number; readonly y: number; readonly target?: PreviewPointerTarget },
   phase: "move" | "click",
 ) => Promise<void>;
 const noPointer: PointerReporter = async () => {};
@@ -189,7 +190,7 @@ const targetPoint = async (
   if (locator === null) return { x: input.x ?? 0, y: input.y ?? 0 };
   await scrollIntoView(locator, timeout());
   const box = await locator.boundingBox({ timeout: timeout() });
-  if (box) return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  if (box) return { x: box.x + box.width / 2, y: box.y + box.height / 2, target: box };
   const viewport = page.viewportSize();
   return { x: (viewport?.width ?? 0) / 2, y: (viewport?.height ?? 0) / 2 };
 };
