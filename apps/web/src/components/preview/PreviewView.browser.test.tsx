@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   recordingRuntimeTabId: null as string | null,
   recordVisitForThread: vi.fn(),
   captureScreenshot: vi.fn(),
+  copyArtifactToClipboard: vi.fn(async (_path: string): Promise<void> => undefined),
   stopBrowserRecording: vi.fn(),
   readArtifact: vi.fn(async (_path: string) => new Uint8Array([1, 2, 3])),
 }));
@@ -62,6 +63,7 @@ vi.mock(import("./previewBridge"), async (original) => ({
     navigate: mocks.navigate,
     pickElement: mocks.pickElement,
     captureScreenshot: mocks.captureScreenshot,
+    copyArtifactToClipboard: mocks.copyArtifactToClipboard,
     readArtifact: mocks.readArtifact,
     revealArtifact: vi.fn(async () => undefined),
     annotationVoice: { onEvent: () => () => {}, update: async () => {} },
@@ -229,6 +231,7 @@ function setup() {
   vi.clearAllMocks();
   mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
   mocks.setAnnotationSendEnabled.mockReset().mockResolvedValue(undefined);
+  mocks.copyArtifactToClipboard.mockReset().mockResolvedValue(undefined);
   mocks.pickElement.mockReset();
   mocks.pictureInPicture = false;
   mocks.showEmptyState = false;
@@ -282,8 +285,18 @@ describe("PreviewView", () => {
     await using _screen = await renderWithComposer({ attachFilesToThread, attachmentLimitFor });
     await userEvent.click(page.getByRole("button", { name: capture.capture }));
     await expect.element(page.getByText(capture.saved)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy image" })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Copy path" })).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Copy image" })).not.toBeInTheDocument();
+    const tops = [
+      page.getByRole("button", { name: "Copy path" }).element().getBoundingClientRect().top,
+      page
+        .getByRole("button", { name: /Reveal in/ })
+        .element()
+        .getBoundingClientRect().top,
+      page.getByRole("button", { name: "Copy image" }).element().getBoundingClientRect().top,
+      page.getByRole("button", { name: "Attach to chat" }).element().getBoundingClientRect().top,
+    ];
+    expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(2);
     await userEvent.click(page.getByRole("button", { name: "Attach to chat" }));
 
     await vi.waitFor(() => expect(attachFilesToThread).toHaveBeenCalledOnce());
@@ -302,5 +315,43 @@ describe("PreviewView", () => {
       .element(page.getByText("Open the chat this capture came from and try again."))
       .toBeVisible();
     expect(mocks.readArtifact).toHaveBeenCalledOnce();
+  });
+
+  it("copies a saved screenshot image to the clipboard from Copy image", async () => {
+    setup();
+    const artifact = savedCapture("screenshot");
+    await using _screen = await renderWithComposer({});
+    await userEvent.click(page.getByRole("button", { name: "Capture screenshot" }));
+    await expect.element(page.getByText("Screenshot saved")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Copy image" }));
+    await vi.waitFor(() =>
+      expect(mocks.copyArtifactToClipboard).toHaveBeenCalledWith(artifact.path),
+    );
+    await expect.element(page.getByRole("button", { name: "Copied!" })).toBeDisabled();
+  });
+
+  it("reports an error toast when copying a saved screenshot image fails", async () => {
+    setup();
+    savedCapture("screenshot");
+    mocks.copyArtifactToClipboard.mockRejectedValueOnce(new Error("Clipboard unavailable"));
+    await using _screen = await renderWithComposer({});
+    await userEvent.click(page.getByRole("button", { name: "Capture screenshot" }));
+    await expect.element(page.getByText("Screenshot saved")).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: "Copy image" }));
+    await expect.element(page.getByText("Unable to copy screenshot")).toBeVisible();
+    await expect.element(page.getByText("Clipboard unavailable")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy image" })).toBeEnabled();
+  });
+
+  it("omits Copy image on saved recording toasts", async () => {
+    setup();
+    savedCapture("recording");
+    await using _screen = await renderWithComposer({});
+    await userEvent.click(page.getByRole("button", { name: "Stop recording" }));
+    await expect.element(page.getByText("Recording saved")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy path" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Copy image" })).not.toBeInTheDocument();
   });
 });
