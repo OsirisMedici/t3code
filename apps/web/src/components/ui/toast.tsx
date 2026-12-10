@@ -46,9 +46,13 @@ export type ThreadToastData = {
   hideCopyButton?: boolean;
   additionalActions?: ReadonlyArray<{
     id: string;
+    size?: "xs" | "icon-xs";
+    tooltip?: ReactNode;
     props: ComponentPropsWithoutRef<"button">;
   }>;
   secondaryActionProps?: ComponentPropsWithoutRef<"button">;
+  secondaryActionSize?: "xs" | "icon-xs";
+  secondaryActionTooltip?: ReactNode;
   secondaryActionVariant?:
     | "default"
     | "destructive"
@@ -374,6 +378,8 @@ function ToastBodyContent({
 }: ToastBodyContentProps) {
   const additionalActions = toastData?.additionalActions ?? [];
   const secondaryActionProps = toastData?.secondaryActionProps;
+  const secondaryActionSize = toastData?.secondaryActionSize ?? "xs";
+  const secondaryActionTooltip = toastData?.secondaryActionTooltip;
   const leadingIcon = toastData?.leadingIcon;
   const { className: secondaryActionClassName, ...secondaryActionRest } =
     secondaryActionProps ?? {};
@@ -423,24 +429,62 @@ function ToastBodyContent({
           )}
         >
           {copyErrorText !== null ? <CopyErrorButton text={copyErrorText} /> : null}
-          {additionalActions.map(({ id, props: { className, ...props } }) => (
-            <Button
-              {...props}
-              className={className}
-              key={id}
-              size="xs"
-              type="button"
-              variant={secondaryActionVariant}
-            />
-          ))}
+          {additionalActions.map(
+            ({ id, size = "xs", tooltip, props: { className, children, ...props } }) =>
+              tooltip ? (
+                <SharedTooltipTrigger
+                  key={id}
+                  label={tooltip}
+                  render={
+                    <Button
+                      {...props}
+                      className={className}
+                      size={size}
+                      type="button"
+                      variant={secondaryActionVariant}
+                    />
+                  }
+                >
+                  {children}
+                </SharedTooltipTrigger>
+              ) : (
+                <Button
+                  {...props}
+                  className={className}
+                  key={id}
+                  size={size}
+                  type="button"
+                  variant={secondaryActionVariant}
+                >
+                  {children}
+                </Button>
+              ),
+          )}
           {secondaryActionProps ? (
-            <Button
-              {...secondaryActionRest}
-              className={secondaryActionClassName}
-              size="xs"
-              type="button"
-              variant={secondaryActionVariant}
-            />
+            secondaryActionTooltip ? (
+              <SharedTooltipTrigger
+                label={secondaryActionTooltip}
+                render={
+                  <Button
+                    {...secondaryActionRest}
+                    className={secondaryActionClassName}
+                    size={secondaryActionSize}
+                    type="button"
+                    variant={secondaryActionVariant}
+                  />
+                }
+              >
+                {secondaryActionRest.children}
+              </SharedTooltipTrigger>
+            ) : (
+              <Button
+                {...secondaryActionRest}
+                className={secondaryActionClassName}
+                size={secondaryActionSize}
+                type="button"
+                variant={secondaryActionVariant}
+              />
+            )
           ) : null}
           {hasVisibleToastAction(actionProps) ? (
             <Toast.Action
