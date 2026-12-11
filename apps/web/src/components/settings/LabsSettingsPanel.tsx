@@ -339,7 +339,7 @@ function PromptSuggestionsRow() {
       serverScoped
       {...searchableSetting("prompt-suggestions-beta")}
       settingKeys={["promptSuggestionsEnabled"]}
-      description={gt`Show a predicted next message in the empty composer after a Claude or Codex turn. Tab uses it. Each is an extra cached request on your plan. Needs Codex 0.165+. Claude threads update on restart.`}
+      description={gt`Show a predicted next message in the empty composer after a turn completes. Tab uses it. Claude and Codex use native cached requests (Codex 0.165+; Claude threads update on restart); other providers such as Antigravity fall back to your text generation model.`}
       control={
         <ScopedSwitch
           settingKeys={["promptSuggestionsEnabled"]}
