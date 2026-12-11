@@ -4242,103 +4242,104 @@ export const layerWithOptions = (
             Stream.changes,
           ),
         // Providers without native prompt suggestions (e.g. Antigravity / ACP) fall back to TextGeneration.
-        schedulePromptSuggestionFallback: (input) =>
-          Effect.gen(function* () {
-            if (NATIVE_PROMPT_SUGGESTION_DRIVERS.has(input.driver)) return;
-            if (Option.isNone(textGeneration) || Option.isNone(serverSettings)) return;
-            if (!(yield* promptSuggestionsEnabled)) return;
-            yield* Effect.gen(function* () {
-              const records = yield* projectionStore.getThreadRecords(
-                input.threadId,
-                ["messages", "runs"],
-                { messageRoles: ["user", "assistant"] },
-              );
-              if (records.thread.deletedAt !== null || isDelegatedAppThread(records.thread)) {
-                return;
-              }
-              const latestRun = records.runs.at(-1);
-              if (latestRun?.id !== input.runId || latestRun.status !== "completed") {
-                return;
-              }
-              const existing = (yield* SubscriptionRef.get(promptSuggestionStore)).get(
-                input.threadId,
-              );
-              if (existing?.runId === input.runId) {
-                return;
-              }
-              const { conversation, lastUserMessage } = formatPromptSuggestionConversation(
-                records.messages,
-              );
-              if (conversation.length === 0) return;
-              const settings = resolveProjectSettings(
-                yield* serverSettings.value.getSettings,
-                records.thread.projectId,
-              ).settings;
-              const cwdExists = yield* fileSystem
-                .exists(input.cwd)
-                .pipe(Effect.orElseSucceed(() => false));
-              const cwd = cwdExists
-                ? input.cwd
-                : Option.isSome(projectService)
-                  ? yield* projectService.value.getById(records.thread.projectId).pipe(
-                      Effect.map(
-                        Option.match({
-                          onNone: () => input.cwd,
-                          onSome: (project) => project.workspaceRoot,
-                        }),
-                      ),
-                      Effect.orElseSucceed(() => input.cwd),
-                    )
-                  : input.cwd;
-              const generated = yield* textGeneration.value.generatePromptSuggestion({
-                cwd,
-                conversation,
-                modelSelection: settings.textGenerationModelSelection,
-                projectId: records.thread.projectId,
-              });
-              const text = generated.suggestion.trim();
-              if (
-                text.length === 0 ||
-                text.startsWith("Delegated task") ||
-                (lastUserMessage !== undefined &&
-                  lastUserMessage.attachments.length > 0 &&
-                  lastUserMessage.text.trim().toLowerCase() === text.toLowerCase())
-              ) {
-                return;
-              }
-              const after = yield* projectionStore.getThreadRecords(input.threadId, ["runs"]);
-              if (
-                after.thread.deletedAt !== null ||
-                after.runs.at(-1)?.id !== input.runId ||
-                after.runs.at(-1)?.status !== "completed"
-              ) {
-                return;
-              }
-              yield* SubscriptionRef.update(promptSuggestionStore, (current) => {
-                if (current.get(input.threadId)?.runId === input.runId) return current;
-                const next = new Map(current);
-                next.delete(input.threadId);
-                next.set(input.threadId, { runId: input.runId, text });
-                for (const threadId of next.keys()) {
-                  if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
-                  next.delete(threadId);
-                }
-                return next;
-              });
-            }).pipe(
-              Effect.catchCause((cause) =>
-                Cause.hasInterruptsOnly(cause)
-                  ? Effect.void
-                  : Effect.logWarning("orchestration-v2.prompt-suggestion-fallback-failed", {
-                      threadId: input.threadId,
-                      runId: input.runId,
-                      driver: input.driver,
-                      cause,
-                    }),
-              ),
-              FiberMap.run(promptSuggestionFallbacks, input.threadId),
+        schedulePromptSuggestionFallback: Effect.fn(
+          "ProviderSessionManagerV2.schedulePromptSuggestionFallback",
+        )(function* (input) {
+          if (NATIVE_PROMPT_SUGGESTION_DRIVERS.has(input.driver)) return;
+          if (Option.isNone(textGeneration) || Option.isNone(serverSettings)) return;
+          if (!(yield* promptSuggestionsEnabled)) return;
+          yield* Effect.gen(function* () {
+            const records = yield* projectionStore.getThreadRecords(
+              input.threadId,
+              ["messages", "runs"],
+              { messageRoles: ["user", "assistant"] },
             );
-          }),
+            if (records.thread.deletedAt !== null || isDelegatedAppThread(records.thread)) {
+              return;
+            }
+            const latestRun = records.runs.at(-1);
+            if (latestRun?.id !== input.runId || latestRun.status !== "completed") {
+              return;
+            }
+            const existing = (yield* SubscriptionRef.get(promptSuggestionStore)).get(
+              input.threadId,
+            );
+            if (existing?.runId === input.runId) {
+              return;
+            }
+            const { conversation, lastUserMessage } = formatPromptSuggestionConversation(
+              records.messages,
+            );
+            if (conversation.length === 0) return;
+            const settings = resolveProjectSettings(
+              yield* serverSettings.value.getSettings,
+              records.thread.projectId,
+            ).settings;
+            const cwdExists = yield* fileSystem
+              .exists(input.cwd)
+              .pipe(Effect.orElseSucceed(() => false));
+            const cwd = cwdExists
+              ? input.cwd
+              : Option.isSome(projectService)
+                ? yield* projectService.value.getById(records.thread.projectId).pipe(
+                    Effect.map(
+                      Option.match({
+                        onNone: () => input.cwd,
+                        onSome: (project) => project.workspaceRoot,
+                      }),
+                    ),
+                    Effect.orElseSucceed(() => input.cwd),
+                  )
+                : input.cwd;
+            const generated = yield* textGeneration.value.generatePromptSuggestion({
+              cwd,
+              conversation,
+              modelSelection: settings.textGenerationModelSelection,
+              projectId: records.thread.projectId,
+            });
+            const text = generated.suggestion.trim();
+            if (
+              text.length === 0 ||
+              text.startsWith("Delegated task") ||
+              (lastUserMessage !== undefined &&
+                lastUserMessage.attachments.length > 0 &&
+                lastUserMessage.text.trim().toLowerCase() === text.toLowerCase())
+            ) {
+              return;
+            }
+            const after = yield* projectionStore.getThreadRecords(input.threadId, ["runs"]);
+            if (
+              after.thread.deletedAt !== null ||
+              after.runs.at(-1)?.id !== input.runId ||
+              after.runs.at(-1)?.status !== "completed"
+            ) {
+              return;
+            }
+            yield* SubscriptionRef.update(promptSuggestionStore, (current) => {
+              if (current.get(input.threadId)?.runId === input.runId) return current;
+              const next = new Map(current);
+              next.delete(input.threadId);
+              next.set(input.threadId, { runId: input.runId, text });
+              for (const threadId of next.keys()) {
+                if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+                next.delete(threadId);
+              }
+              return next;
+            });
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.void
+                : Effect.logWarning("orchestration-v2.prompt-suggestion-fallback-failed", {
+                    threadId: input.threadId,
+                    runId: input.runId,
+                    driver: input.driver,
+                    cause,
+                  }),
+            ),
+            FiberMap.run(promptSuggestionFallbacks, input.threadId),
+          );
+        }),
       } satisfies ProviderSessionManagerV2Shape);
     }),
   );

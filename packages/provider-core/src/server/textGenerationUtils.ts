@@ -6,6 +6,9 @@ const isTextGenerationError = Schema.is(TextGenerationError);
 const decodeJsonThreadTitle = Schema.decodeOption(
   Schema.fromJsonString(Schema.Struct({ title: Schema.String })),
 );
+const decodeJsonPromptSuggestion = Schema.decodeOption(
+  Schema.fromJsonString(Schema.Struct({ suggestion: Schema.String })),
+);
 
 export function toJsonSchemaObject(schema: Schema.Top): unknown {
   const document = Schema.toJsonSchemaDocument(Schema.toType(schema), {
@@ -85,8 +88,24 @@ export function sanitizeThreadTitle(raw: string): string {
 const MAX_PROMPT_SUGGESTION_CHARS = 200;
 const PLACEHOLDER_PROMPT_SUGGESTIONS = new Set(["suggestion", "none", "n/a", "null", "empty"]);
 
+function unwrapJsonPromptSuggestion(raw: string): string {
+  let current = raw.trim();
+  for (let pass = 0; pass < 3; pass++) {
+    const unfenced = current
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/, "")
+      .trim();
+    const decoded = decodeJsonPromptSuggestion(unfenced);
+    if (Option.isNone(decoded)) break;
+    current = decoded.value.suggestion.trim();
+  }
+  return current;
+}
+
 export function sanitizePromptSuggestion(raw: string): string {
-  const normalized = raw
+  // Unwrap nested JSON-formatted suggestions (e.g. Haiku double-encoding {"suggestion": "..."}).
+  const unwrapped = unwrapJsonPromptSuggestion(raw);
+  const normalized = unwrapped
     .trim()
     .split(/\r?\n/g)
     .map((line) => line.trim())
