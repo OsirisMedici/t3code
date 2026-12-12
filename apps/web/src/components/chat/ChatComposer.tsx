@@ -4570,7 +4570,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               !isSendBusy &&
               !environmentUnavailable &&
               !prompt.trimStart().startsWith("/") && (
-                <div className="px-2 pt-1.5 sm:px-3">
+                <div className="min-w-0 px-2 pt-2">
                   <SkillsCopilot
                     key={copilotKey + composerSessionKey}
                     storageKey={copilotKey}
