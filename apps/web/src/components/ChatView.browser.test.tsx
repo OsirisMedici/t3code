@@ -21,6 +21,7 @@ import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRe
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerRpc,
@@ -933,4 +934,70 @@ it("a delegated thread names its source by the environment's current name in bot
   await expect
     .element(page.getByText(/^From /), { timeout: 5_000 })
     .toHaveTextContent("From Render scenarios");
+});
+
+it("Skills Copilot adds only selected provider skills to an existing draft", async () => {
+  await import("~/index.css");
+  const thread = threadWithHistory("skill-picker", 1);
+  const skills = [
+    ["design-experiments", "Compare five visual directions with the same content."],
+    ["prototype", "Explore a working interaction before committing to a design."],
+    ["hallmark", "Set an art direction with real materials."],
+    ["visible-test", "Walk through the user journey."],
+    ["code-review", "Review the implementation against its brief."],
+    ["diagnosing-bugs", "Isolate a reproducible failure."],
+    ["code-optimization-migration", "Measure and improve the slowest step."],
+    ["research", "Check primary sources."],
+  ].map(([name, description]) => ({
+    name,
+    description,
+    enabled: true,
+    path: "/skills/" + name + "/SKILL.md",
+  }));
+  using _env = installFakeEnvironment([thread], {
+    providers: [{ ...CODEX_PROVIDER, skills }],
+    acceptCommands: true,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot provides the router.
+    router: false,
+  });
+  await page.viewport(1130, 760);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("Redesign my dashboard");
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect.element(button("Compare designs")).toBeVisible();
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
+  await button("Review selected skills").click();
+  await expect.element(button("Add 3 to draft")).toBeVisible();
+  await page.getByRole("dialog").getByText("$prototype", { exact: true }).click();
+  await button("Add 2 to draft").click();
+  expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))).toBe(
+    "$design-experiments $hallmark Redesign my dashboard",
+  );
+  await button("Skills").click();
+  await page.getByPlaceholder("Find a skill or describe a task").fill("diagnos");
+  await expect.element(button("Pin Diagnose")).toBeVisible();
+  await button("Pin Diagnose").click();
+  await button("Workflows").click();
+  await expect.element(page.getByText("Make it faster", { exact: true })).toBeVisible();
+  await page.getByText("Make it faster", { exact: true }).click();
+  expect(readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id))).toContain(
+    "isolate the bottleneck",
+  );
+  await button("What am I missing?").click();
+  await expect.element(page.getByText("Based on your draft", { exact: false })).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
 });
