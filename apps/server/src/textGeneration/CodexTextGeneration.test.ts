@@ -301,6 +301,32 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       ),
   );
 
+  it.effect.each([
+    { cliVersion: "0.177.3", expected: true },
+    { cliVersion: "0.149.0", expected: false },
+  ])(
+    "passes compatible thread source args for prompt suggestions ($cliVersion)",
+    ({ cliVersion, expected }) =>
+      withFakeCodexEnv(
+        {
+          output: JSON.stringify({ suggestion: "Run the tests" }),
+          cliVersion,
+          ...(expected
+            ? { requireArg: "--thread-source prompt_suggestion" }
+            : { forbidArg: "--thread-source" }),
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const result = yield* textGeneration.generatePromptSuggestion({
+              cwd: process.cwd(),
+              conversation: "User: Fix the bug.\nAssistant: Done.",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            });
+            expect(result.suggestion).toBe("Run the tests");
+          }),
+      ),
+  );
+
   it.effect("does not generate when Codex cannot list its MCP servers", () =>
     withFakeCodexEnv(
       {
@@ -444,3 +470,4 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     }),
   );
 });
+
