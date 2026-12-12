@@ -14,7 +14,9 @@ import {
   Zap,
 } from "lucide-react";
 import { Sheet, SheetPopup, SheetHeader, SheetTitle, SheetDescription } from "../ui/sheet";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { cn } from "~/lib/utils";
 import { searchProviderSkills } from "../../providerSkillSearch";
 import {
   catalog,
@@ -151,27 +153,36 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
   return (
     <div
       data-testid="skills-copilot"
-      className="mb-1 flex min-w-0 items-center gap-1 text-foreground"
+      className="flex min-w-0 max-w-full items-center gap-1 overflow-hidden text-foreground"
     >
-      <button
-        type="button"
-        className={action + " shrink-0 text-foreground"}
-        onClick={() => open("Library")}
-      >
-        <Layers size={14} />
-        {gt`Skills`}
-      </button>
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <button
+              type="button"
+              className={cn(action, "shrink-0 whitespace-nowrap text-foreground")}
+              onClick={() => open("Library")}
+            />
+          }
+        >
+          <Layers size={14} className="shrink-0" aria-hidden="true" />
+          <span className="@max-[240px]/composer-surface:sr-only">{gt`Skills`}</span>
+        </TooltipTrigger>
+        <TooltipPopup side="top">{gt`Skills`}</TooltipPopup>
+      </Tooltip>
       {!compact && !empty && (
-        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]">
+        <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto pe-3 [mask-image:linear-gradient(to_right,black_calc(100%-1rem),transparent)] [scrollbar-width:none]">
           {next && (
-            <span className="hidden shrink-0 text-xs text-muted-foreground sm:block">{gt`Next`}</span>
+            <span className="hidden shrink-0 whitespace-nowrap text-xs text-muted-foreground @[520px]/composer-surface:inline">
+              {gt`Next`}
+            </span>
           )}
           {choices.map((s) => (
             <button
               type="button"
               key={s.name}
               aria-description={s.shortDescription || s.description}
-              className={action + " shrink-0 whitespace-nowrap"}
+              className={cn(action, "shrink-0 whitespace-nowrap")}
               onClick={() => apply([s.name])}
             >
               {label(s)}
@@ -180,10 +191,10 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
           {learned && (
             <button
               type="button"
-              className={action + " shrink-0"}
+              className={cn(action, "shrink-0 whitespace-nowrap")}
               onClick={() => open("Workflows")}
             >
-              <Zap size={13} />
+              <Zap size={13} className="shrink-0" aria-hidden="true" />
               {gt`Save routine`}
             </button>
           )}
@@ -191,26 +202,45 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
       )}
       <div className="ms-auto flex shrink-0 items-center gap-0.5">
         {!compact && matched && (
-          <button
-            type="button"
-            aria-label={gt`Review selected skills`}
-            className={action + " bg-primary/5 text-primary"}
-            onClick={() => open("Suggested")}
-          >
-            <ListChecks size={13} />
-            <span className="hidden lg:inline">{gt`Review`}</span>
-            {choices.length}
-          </button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-label={gt`Review selected skills`}
+                  className={cn(
+                    action,
+                    "shrink-0 whitespace-nowrap bg-foreground/8 text-foreground hover:bg-foreground/12",
+                  )}
+                  onClick={() => open("Suggested")}
+                />
+              }
+            >
+              <ListChecks size={13} className="shrink-0" aria-hidden="true" />
+              <span className="hidden @[440px]/composer-surface:inline">{gt`Review`}</span>
+              <span className="tabular-nums">{choices.length}</span>
+            </TooltipTrigger>
+            <TooltipPopup side="top">{gt`Review selected skills`}</TooltipPopup>
+          </Tooltip>
         )}
-        <button
-          type="button"
-          className={action}
-          aria-label={gt`What am I missing?`}
-          onClick={() => open("Missing")}
-        >
-          <Compass size={14} />
-          <span className="hidden md:inline">{gt`What am I missing?`}</span>
-        </button>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                className={cn(action, "shrink-0 whitespace-nowrap")}
+                aria-label={gt`What am I missing?`}
+                onClick={() => open("Missing")}
+              />
+            }
+          >
+            <Compass size={14} className="shrink-0" aria-hidden="true" />
+            <span className="hidden @[560px]/composer-surface:inline">
+              {gt`What am I missing?`}
+            </span>
+          </TooltipTrigger>
+          <TooltipPopup side="top">{gt`What am I missing?`}</TooltipPopup>
+        </Tooltip>
       </div>
       <Sheet
         open={tab !== null}
