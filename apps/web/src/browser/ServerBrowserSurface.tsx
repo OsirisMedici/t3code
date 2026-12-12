@@ -600,7 +600,8 @@ export function ServerBrowserSurface(props: {
           if (next.controller !== "you") {
             setSelectMenu(null);
             clearInput();
-          } else if (previous?.controller !== "you") {
+          }
+          if (previous === null || (next.controller === "you" && previous.controller !== "you")) {
             const size = sizeRef.current;
             if (followSize && size) client.send({ type: "resize", ...size });
           }

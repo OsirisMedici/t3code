@@ -73,6 +73,7 @@ const dependencies = Layer.mergeAll(
       generateBranchName: () => Effect.die("not used"),
       generateThreadTitle: () => Effect.die("not used"),
       generateReviewGuide: () => Effect.die("not used"),
+      generatePromptSuggestion: () => Effect.die("unused"),
       generateTranscriptionPostProcessing: () => Effect.die("not used"),
     }),
   ),

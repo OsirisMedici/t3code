@@ -3,6 +3,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  isDelegatedAppThread,
   isOrchestrationV2WorkActive,
   ModelSelection,
   type OrchestrationV2AppThread,
@@ -33,6 +34,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FiberMap from "effect/FiberMap";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -92,8 +94,15 @@ import {
   endRunlessRootTurns,
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { formatPromptSuggestionConversation } from "./Adapters/promptSuggestion.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+
+const NATIVE_PROMPT_SUGGESTION_DRIVERS = new Set([
+  ProviderDriverKind.make("claudeAgent"),
+  ProviderDriverKind.make("codex"),
+]);
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
@@ -354,6 +363,12 @@ export interface ProviderSessionManagerV2Shape {
   readonly subscribePromptSuggestion: (
     threadId: ThreadId,
   ) => Stream.Stream<OrchestrationV2PromptSuggestion>;
+  readonly schedulePromptSuggestionFallback?: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly driver: ProviderDriverKind;
+    readonly cwd: string;
+  }) => Effect.Effect<void>;
 }
 
 export class ProviderSessionManagerV2 extends Context.Service<
@@ -545,6 +560,8 @@ export const layerWithOptions = (
       const promptSuggestionStore = yield* SubscriptionRef.make<
         ReadonlyMap<ThreadId, NonNullable<OrchestrationV2PromptSuggestion>>
       >(new Map());
+      const textGeneration = yield* Effect.serviceOption(TextGeneration.TextGeneration);
+      const promptSuggestionFallbacks = yield* FiberMap.make<ThreadId>();
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -2762,69 +2779,73 @@ export const layerWithOptions = (
           >,
           run: () => Effect.Effect<void, E>,
         ) =>
-          observeActivity(
-            providerSessionId,
-            ensureThreadAttached({
-              providerSessionId,
-              threadId: input.threadId,
-              providerInstanceId: runtime.instanceId,
-            }),
-          ).pipe(
-            // Failed or stopped starts may omit turn.terminal; clear their turns so sessions can idle.
+          FiberMap.remove(promptSuggestionFallbacks, input.threadId).pipe(
             Effect.andThen(
-              holdThreadLoaded({
+              observeActivity(
                 providerSessionId,
-                threadId: input.threadId,
-                providerThread: input.providerThread,
-              }),
-            ),
-            Effect.andThen(
-              Effect.acquireUseRelease(
-                markBusy(
+                ensureThreadAttached({
                   providerSessionId,
-                  busyTurnKey(input.providerThread.id, input.runOrdinal),
-                  runtime,
-                ).pipe(
-                  Effect.catchCause((cause) =>
-                    Effect.logWarning("orchestration-v2.driver-session.activity-failed", {
+                  threadId: input.threadId,
+                  providerInstanceId: runtime.instanceId,
+                }),
+              ).pipe(
+                // Failed or stopped starts may omit turn.terminal; clear their turns so sessions can idle.
+                Effect.andThen(
+                  holdThreadLoaded({
+                    providerSessionId,
+                    threadId: input.threadId,
+                    providerThread: input.providerThread,
+                  }),
+                ),
+                Effect.andThen(
+                  Effect.acquireUseRelease(
+                    markBusy(
                       providerSessionId,
-                      cause,
-                    }).pipe(Effect.as(true)),
-                  ),
-                  // A release between attach and markBusy leaves nothing to mark: fail the
-                  // start instead of running it on a runtime being torn down.
-                  Effect.flatMap((marked) =>
-                    marked
-                      ? Effect.void
-                      : Effect.fail(
-                          new ProviderAdapter.ProviderAdapterTurnStartError({
-                            driver: runtime.driver,
-                            threadId: input.threadId,
-                            providerThreadId: input.providerThread.id,
-                            runId: input.runId,
-                            cause: "The provider session was released while the turn started.",
-                          }),
-                        ),
+                      busyTurnKey(input.providerThread.id, input.runOrdinal),
+                      runtime,
+                    ).pipe(
+                      Effect.catchCause((cause) =>
+                        Effect.logWarning("orchestration-v2.driver-session.activity-failed", {
+                          providerSessionId,
+                          cause,
+                        }).pipe(Effect.as(true)),
+                      ),
+                      // A release between attach and markBusy leaves nothing to mark: fail the
+                      // start instead of running it on a runtime being torn down.
+                      Effect.flatMap((marked) =>
+                        marked
+                          ? Effect.void
+                          : Effect.fail(
+                              new ProviderAdapter.ProviderAdapterTurnStartError({
+                                driver: runtime.driver,
+                                threadId: input.threadId,
+                                providerThreadId: input.providerThread.id,
+                                runId: input.runId,
+                                cause: "The provider session was released while the turn started.",
+                              }),
+                            ),
+                      ),
+                    ),
+                    run,
+                    (_, exit) =>
+                      Exit.isFailure(exit)
+                        ? observeActivity(
+                            providerSessionId,
+                            markIdle(providerSessionId, input.providerThread.id, input.runOrdinal),
+                          ).pipe(
+                            // A failed start can leave its native thread gone (Claude rejecting a
+                            // resume), so the next start must ask the adapter to resume it again.
+                            Effect.andThen(
+                              forgetProviderThreadLoaded({
+                                providerSessionId,
+                                threadId: input.threadId,
+                                runtime,
+                              }),
+                            ),
+                          )
+                        : Effect.void,
                   ),
                 ),
-                run,
-                (_, exit) =>
-                  Exit.isFailure(exit)
-                    ? observeActivity(
-                        providerSessionId,
-                        markIdle(providerSessionId, input.providerThread.id, input.runOrdinal),
-                      ).pipe(
-                        // A failed start can leave its native thread gone (Claude rejecting a
-                        // resume), so the next start must ask the adapter to resume it again.
-                        Effect.andThen(
-                          forgetProviderThreadLoaded({
-                            providerSessionId,
-                            threadId: input.threadId,
-                            runtime,
-                          }),
-                        ),
-                      )
-                    : Effect.void,
               ),
             ),
           );
@@ -4070,6 +4091,105 @@ export const layerWithOptions = (
             ),
             Stream.changes,
           ),
+        // Providers without native prompt suggestions (e.g. Antigravity / ACP) fall back to TextGeneration.
+        schedulePromptSuggestionFallback: Effect.fn(
+          "ProviderSessionManagerV2.schedulePromptSuggestionFallback",
+        )(function* (input) {
+          if (NATIVE_PROMPT_SUGGESTION_DRIVERS.has(input.driver)) return;
+          if (Option.isNone(textGeneration) || Option.isNone(serverSettings)) return;
+          if (!(yield* promptSuggestionsEnabled)) return;
+          yield* Effect.gen(function* () {
+            const records = yield* projectionStore.getThreadRecords(
+              input.threadId,
+              ["messages", "runs"],
+              { messageRoles: ["user", "assistant"] },
+            );
+            if (records.thread.deletedAt !== null || isDelegatedAppThread(records.thread)) {
+              return;
+            }
+            const latestRun = records.runs.at(-1);
+            if (latestRun?.id !== input.runId || latestRun.status !== "completed") {
+              return;
+            }
+            const existing = (yield* SubscriptionRef.get(promptSuggestionStore)).get(
+              input.threadId,
+            );
+            if (existing?.runId === input.runId) {
+              return;
+            }
+            const { conversation, lastUserMessage } = formatPromptSuggestionConversation(
+              records.messages,
+            );
+            if (conversation.length === 0) return;
+            const settings = resolveProjectSettings(
+              yield* serverSettings.value.getSettings,
+              records.thread.projectId,
+            ).settings;
+            const cwdExists = yield* fileSystem
+              .exists(input.cwd)
+              .pipe(Effect.orElseSucceed(() => false));
+            const cwd = cwdExists
+              ? input.cwd
+              : Option.isSome(projectService)
+                ? yield* projectService.value.getById(records.thread.projectId).pipe(
+                    Effect.map(
+                      Option.match({
+                        onNone: () => input.cwd,
+                        onSome: (project) => project.workspaceRoot,
+                      }),
+                    ),
+                    Effect.orElseSucceed(() => input.cwd),
+                  )
+                : input.cwd;
+            const generated = yield* textGeneration.value.generatePromptSuggestion({
+              cwd,
+              conversation,
+              modelSelection: settings.textGenerationModelSelection,
+              projectId: records.thread.projectId,
+            });
+            const text = generated.suggestion.trim();
+            if (
+              text.length === 0 ||
+              text.startsWith("Delegated task") ||
+              (lastUserMessage !== undefined &&
+                lastUserMessage.attachments.length > 0 &&
+                lastUserMessage.text.trim().toLowerCase() === text.toLowerCase())
+            ) {
+              return;
+            }
+            const after = yield* projectionStore.getThreadRecords(input.threadId, ["runs"]);
+            if (
+              after.thread.deletedAt !== null ||
+              after.runs.at(-1)?.id !== input.runId ||
+              after.runs.at(-1)?.status !== "completed"
+            ) {
+              return;
+            }
+            yield* SubscriptionRef.update(promptSuggestionStore, (current) => {
+              if (current.get(input.threadId)?.runId === input.runId) return current;
+              const next = new Map(current);
+              next.delete(input.threadId);
+              next.set(input.threadId, { runId: input.runId, text });
+              for (const threadId of next.keys()) {
+                if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+                next.delete(threadId);
+              }
+              return next;
+            });
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.void
+                : Effect.logWarning("orchestration-v2.prompt-suggestion-fallback-failed", {
+                    threadId: input.threadId,
+                    runId: input.runId,
+                    driver: input.driver,
+                    cause,
+                  }),
+            ),
+            FiberMap.run(promptSuggestionFallbacks, input.threadId),
+          );
+        }),
       } satisfies ProviderSessionManagerV2Shape);
     }),
   );

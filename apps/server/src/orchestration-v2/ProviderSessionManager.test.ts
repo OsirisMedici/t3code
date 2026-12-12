@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderCapabilities,
@@ -48,6 +49,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
   CodexProviderCapabilitiesV2,
   normalizeCodexThreadLoadModelSelection,
@@ -651,6 +653,7 @@ function layerTest(input: {
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
+  readonly textGenerationLayer?: Layer.Layer<TextGeneration.TextGeneration>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -779,6 +782,7 @@ function layerTest(input: {
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
           layerTestProjectService,
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
+          ...(input.textGenerationLayer === undefined ? [] : [input.textGenerationLayer]),
         ),
       ),
     ),
@@ -2297,6 +2301,169 @@ it.effect(
             backgroundTasksEndWithProcess: false,
             eventStreamsEnded,
             portDiscoveryLayer,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 generates fallback prompt suggestions for non-native providers like Antigravity",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const generatedInputs =
+        yield* Queue.unbounded<TextGeneration.PromptSuggestionGenerationInput>();
+      const unused = () => Effect.die("Unexpected text generation operation");
+      const textGenerationLayer = Layer.succeed(
+        TextGeneration.TextGeneration,
+        TextGeneration.TextGeneration.of({
+          generateCommitMessage: unused,
+          generatePrContent: unused,
+          generateBranchName: unused,
+          generateThreadTitle: unused,
+          generateReviewGuide: unused,
+          generateTranscriptionPostProcessing: unused,
+          generatePromptSuggestion: (input) =>
+            Queue.offer(generatedInputs, input).pipe(
+              Effect.as({ suggestion: "yes, push the branch and open a PR" }),
+            ),
+        }),
+      );
+      const serverSettingsLayer = ServerSettings.layerTest({
+        promptSuggestionsEnabled: true,
+      });
+
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const now = yield* DateTime.now;
+        const projectId = yield* idAllocator.allocate.project({
+          fixtureName: "provider-session-manager-prompt-suggestion-fallback",
+        });
+        const threadId = yield* idAllocator.allocate.thread({
+          fixtureName: "provider-session-manager-prompt-suggestion-fallback-thread",
+          projectId,
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                createdBy: "user",
+                creationSource: "server",
+                id: MessageId.make("msg-user-1"),
+                threadId,
+                runId,
+                nodeId: null,
+                role: "user",
+                text: "Fix the failing unit test",
+                attachments: [],
+                streaming: false,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                createdBy: "agent",
+                creationSource: "server",
+                id: MessageId.make("msg-assistant-1"),
+                threadId,
+                runId,
+                nodeId: null,
+                role: "assistant",
+                text: "All tests pass now. Want me to push the branch and open a PR?",
+                attachments: [],
+                streaming: false,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: ProviderInstanceId.make("antigravity"),
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("antigravity"),
+                  model: "gemini-4-neon",
+                },
+                providerThreadId: null,
+                userMessageId: MessageId.make("msg-user-1"),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+
+        // Native providers (codex/claudeAgent) must not trigger the fallback.
+        yield* manager.schedulePromptSuggestionFallback!({
+          threadId,
+          runId,
+          driver: ProviderDriverKind.make("codex"),
+          cwd: "/tmp",
+        });
+        yield* manager.schedulePromptSuggestionFallback!({
+          threadId,
+          runId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          cwd: "/tmp",
+        });
+        assert.isTrue(Option.isNone(yield* Queue.poll(generatedInputs)));
+
+        // Antigravity triggers fallback and publishes to promptSuggestionStore.
+        yield* manager.schedulePromptSuggestionFallback!({
+          threadId,
+          runId,
+          driver: ProviderDriverKind.make("antigravity"),
+          cwd: "/tmp",
+        });
+
+        const request = yield* Queue.take(generatedInputs);
+        assert.include(request.conversation, "Fix the failing unit test");
+        assert.include(request.conversation, "push the branch and open a PR");
+
+        const published = yield* manager.subscribePromptSuggestion(threadId).pipe(
+          Stream.filter((value) => value !== null),
+          Stream.runHead,
+        );
+        assert.deepEqual(Option.getOrUndefined(published), {
+          runId,
+          text: "yes, push the branch and open a PR",
+        });
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            serverSettingsLayer,
+            textGenerationLayer,
           }),
         ),
         Effect.scoped,

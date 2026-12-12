@@ -1,3 +1,4 @@
+import { CheckIcon, CopyIcon, FolderOpenIcon, Link2Icon } from "lucide-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
@@ -645,16 +646,21 @@ export function PreviewView({
   ) => {
     const savedTitle = kind === "screenshot" ? gt`Screenshot saved` : gt`Recording saved`;
     let attaching = false;
+    let imageCopied = false;
+    let imageCopying = false;
     let pathCopied = false;
-    // Changed only by an outcome; the Copy path label resets without touching it.
+    // Changed only by an outcome; the Copy image / Copy path labels reset without touching it.
     let status: { type: "success" | "error"; title: string; description?: string } = {
       type: "success",
       title: savedTitle,
     };
     let toastId: ReturnType<typeof toastManager.add>;
 
-    const captureToast = () =>
-      stackedThreadToast({
+    const revealLabel = revealInFileExplorerLabel(navigator.platform, messages);
+    const captureToast = () => {
+      const pathLabel = pathCopied ? gt`Copied!` : gt`Copy path`;
+      const isScreenshot = kind === "screenshot";
+      return stackedThreadToast({
         type: status.type,
         title: status.title,
         description: status.description,
@@ -665,23 +671,59 @@ export function PreviewView({
         },
         data: {
           threadRef: captureThreadRef,
-          additionalActions: [
-            {
-              id: "copy-path",
-              props: {
-                children: pathCopied ? gt`Copied!` : gt`Copy path`,
-                disabled: pathCopied,
-                onClick: copyPath,
+          additionalActions: isScreenshot
+            ? [
+                {
+                  id: "copy-path",
+                  size: "icon-xs",
+                  tooltip: pathLabel,
+                  props: {
+                    "aria-label": pathLabel,
+                    children: pathCopied ? <CheckIcon className="text-success" /> : <Link2Icon />,
+                    disabled: pathCopied,
+                    onClick: copyPath,
+                  },
+                },
+                {
+                  id: "reveal-artifact",
+                  size: "icon-xs",
+                  tooltip: revealLabel,
+                  props: {
+                    "aria-label": revealLabel,
+                    children: <FolderOpenIcon />,
+                    onClick: () => void bridge.revealArtifact(artifact.path),
+                  },
+                },
+              ]
+            : [
+                {
+                  id: "copy-path",
+                  props: {
+                    children: pathLabel,
+                    disabled: pathCopied,
+                    onClick: copyPath,
+                  },
+                },
+              ],
+          secondaryActionProps: isScreenshot
+            ? {
+                children: (
+                  <>
+                    {imageCopied ? <CheckIcon className="text-success" /> : <CopyIcon />}
+                    {imageCopied ? gt`Copied!` : gt`Copy image`}
+                  </>
+                ),
+                disabled: imageCopied || imageCopying,
+                onClick: copyImage,
+              }
+            : {
+                children: revealLabel,
+                onClick: () => void bridge.revealArtifact(artifact.path),
               },
-            },
-          ],
-          secondaryActionProps: {
-            children: revealInFileExplorerLabel(navigator.platform, messages),
-            onClick: () => void bridge.revealArtifact(artifact.path),
-          },
           secondaryActionVariant: "outline",
         },
       });
+    };
     const renderCaptureToast = () => toastManager.update(toastId, captureToast());
     const setCaptureStatus = (
       type: "success" | "error",
@@ -707,6 +749,32 @@ export function PreviewView({
         (error) => {
           attaching = false;
           setCaptureStatus("error", gt`Unable to add to chat`, failureDescription(error));
+        },
+      );
+    }
+
+    function copyImage() {
+      if (imageCopied || imageCopying) return;
+      imageCopying = true;
+      renderCaptureToast();
+      void bridge.copyArtifactToClipboard(artifact.path).then(
+        () => {
+          imageCopying = false;
+          imageCopied = true;
+          renderCaptureToast();
+          window.setTimeout(() => {
+            imageCopied = false;
+            renderCaptureToast();
+          }, 2_000);
+        },
+        (error) => {
+          imageCopying = false;
+          renderCaptureToast();
+          toastManager.add({
+            type: "error",
+            title: gt`Unable to copy screenshot`,
+            description: failureDescription(error),
+          });
         },
       );
     }
