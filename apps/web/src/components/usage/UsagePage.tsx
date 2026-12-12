@@ -104,9 +104,10 @@ import {
   resolveUsageShortcut,
   type UsageMetric,
 } from "./usageShortcuts";
+import { UsageProviderFilter } from "./UsageProviderFilter";
 import {
-  PROVIDER_ORDER,
   PROVIDER_PRESENTATION,
+  normalizeProviderOrder,
   providersWithUsage,
   rankProvidersByMetric,
 } from "./usageProviders";
@@ -216,6 +217,8 @@ export function UsagePage() {
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
   const hiddenProviders = new Set(preferences.hiddenProviders);
+  const providerOrder = normalizeProviderOrder(preferences.providerOrder);
+  const hasCustomProviderOrder = (preferences.providerOrder?.length ?? 0) > 0;
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
   const {
@@ -253,9 +256,11 @@ export function UsagePage() {
   );
 
   const updatePreferences = (patch: Partial<UsagePagePreferences>) => {
-    const nextPreferences = { ...preferences, ...patch };
-    setPreferences(nextPreferences);
-    saveUsagePagePreferences(nextPreferences);
+    setPreferences((current) => {
+      const nextPreferences = { ...current, ...patch };
+      saveUsagePagePreferences(nextPreferences);
+      return nextPreferences;
+    });
   };
   const selectWindow = (days: number) => {
     if (!isUsageWindowDays(days)) return;
@@ -416,8 +421,10 @@ export function UsagePage() {
         <WorkspaceBreadcrumbSeparator />
         <WorkspaceBreadcrumbItem current className="min-w-10">
           <UsageProviderFilter
+            providerOrder={providerOrder}
             hiddenProviders={hiddenProviders}
-            onChange={(next) => updatePreferences({ hiddenProviders: next })}
+            onHiddenProvidersChange={(next) => updatePreferences({ hiddenProviders: next })}
+            onOrderChange={(next) => updatePreferences({ providerOrder: next })}
           />
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
@@ -558,10 +565,11 @@ export function UsagePage() {
               <UsageLimitsSection
                 selectedEnvironmentIds={selectedEnvironmentIds}
                 hiddenProviders={hiddenProviders}
+                providerOrder={providerOrder}
                 now={limitsNow}
               />
             ) : shown === null ? (
-              <UsageSkeleton />
+              <UsageSkeleton providerOrder={providerOrder} />
             ) : !canReadDiagnostics ? (
               <div className="space-y-2 py-12 text-center text-sm text-muted-foreground">
                 {selectedEnvironments.map((environment) => (
@@ -583,6 +591,8 @@ export function UsagePage() {
                 metric={metric === "tokens" ? "tokens" : "cost"}
                 selectedEnvironments={selectedEnvironments}
                 hiddenProviders={hiddenProviders}
+                providerOrder={providerOrder}
+                hasCustomProviderOrder={hasCustomProviderOrder}
                 refreshingUsage={refreshingUsage}
                 showChatGptSharing={showChatGptSharing}
                 onSelectModel={selectUsageModel}
@@ -631,6 +641,8 @@ function UsageOverview({
   metric,
   selectedEnvironments,
   hiddenProviders,
+  providerOrder,
+  hasCustomProviderOrder,
   refreshingUsage,
   showChatGptSharing,
   onSelectModel,
@@ -644,6 +656,8 @@ function UsageOverview({
   readonly metric: "tokens" | "cost";
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+  readonly providerOrder: readonly UsageProviderKind[];
+  readonly hasCustomProviderOrder: boolean;
   readonly refreshingUsage: boolean;
   readonly showChatGptSharing: boolean;
   readonly onSelectModel: (key: string) => void;
@@ -659,12 +673,12 @@ function UsageOverview({
   const loadingPartial = loading.partial === true;
   const unpricedShare = formatPercent(merged.costQuality.unpricedShare, undefined, locale);
   const loadingProviders = new Set(
-    PROVIDER_ORDER.filter((provider) => loading.everyProvider || loading.providers.has(provider)),
+    providerOrder.filter((provider) => loading.everyProvider || loading.providers.has(provider)),
   );
   const providersWithData = new Set(providersWithUsage(merged.providers));
   // Only loading.providers excludes hidden providers without data. Filter a fresh array so the compiler can
   // cache independently.
-  const activeProviders = [...PROVIDER_ORDER].filter(
+  const activeProviders = [...providerOrder].filter(
     (provider) => providersWithData.has(provider) || loading.providers.has(provider),
   );
   const chartLoadingProviders = new Set(
@@ -690,7 +704,9 @@ function UsageOverview({
     (peak, model) => Math.max(peak, metric === "tokens" ? model.totalTokens : model.costUsd),
     0,
   );
-  const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
+  const rankedProviders = hasCustomProviderOrder
+    ? activeProviders
+    : rankProvidersByMetric(activeProviders, merged.providers, metric);
 
   return (
     <div aria-busy={loadingPartial} className="flex flex-col gap-6">
@@ -1385,73 +1401,11 @@ function UsageEnvironmentFilter({
   );
 }
 
-function UsageProviderFilter({
-  hiddenProviders,
-  onChange,
+function UsageSkeleton({
+  providerOrder,
 }: {
-  readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
-  readonly onChange: (hiddenProviders: readonly UsageProviderKind[]) => void;
+  readonly providerOrder: readonly UsageProviderKind[];
 }) {
-  const gt = useGT();
-  const visible = PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider));
-  const label =
-    visible.length === PROVIDER_ORDER.length
-      ? gt`All providers`
-      : visible.length === 0
-        ? gt`No providers`
-        : visible.length === 1
-          ? PROVIDER_PRESENTATION[visible[0]!].label
-          : gt`${plural(
-              { count: visible.length },
-              {
-                one: part`${{ count: visible.length }} providers`,
-                other: part`${{ count: visible.length }} providers`,
-              },
-            )}`;
-
-  return (
-    <Menu>
-      <MenuTrigger render={<InlineButton />} className="group/usage-provider min-w-0 max-w-full">
-        <span className="min-w-0 truncate">{label}</span>
-        <ChevronDownIcon
-          className="size-3.5 shrink-0 text-muted-foreground opacity-60 transition-opacity group-hover/usage-provider:opacity-100 group-focus-visible/usage-provider:opacity-100 group-data-popup-open/usage-provider:opacity-100"
-          aria-hidden
-        />
-      </MenuTrigger>
-      <MenuPopup align="start">
-        <MenuCheckboxItem
-          checked={hiddenProviders.size === 0}
-          closeOnClick={false}
-          onCheckedChange={(checked) => onChange(checked ? [] : PROVIDER_ORDER)}
-        >
-          <T>All providers</T>
-        </MenuCheckboxItem>
-        <MenuSeparator />
-        {PROVIDER_ORDER.map((provider) => (
-          <MenuCheckboxItem
-            key={provider}
-            checked={!hiddenProviders.has(provider)}
-            closeOnClick={false}
-            onCheckedChange={(checked) =>
-              onChange(
-                PROVIDER_ORDER.filter((entry) =>
-                  entry === provider ? !checked : hiddenProviders.has(entry),
-                ),
-              )
-            }
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <ProviderMark provider={provider} className="size-3.5" />
-              <span className="truncate">{PROVIDER_PRESENTATION[provider].label}</span>
-            </span>
-          </MenuCheckboxItem>
-        ))}
-      </MenuPopup>
-    </Menu>
-  );
-}
-
-function UsageSkeleton() {
   const gt = useGT();
   return (
     <>
@@ -1461,7 +1415,7 @@ function UsageSkeleton() {
             <Skeleton className="h-10 w-36" />
             <Skeleton className="h-4 w-32" />
           </div>
-          {PROVIDER_ORDER.map((provider) => (
+          {providerOrder.map((provider) => (
             <div key={provider} className="flex flex-col gap-1">
               <div className="flex min-h-5 items-center justify-between gap-4">
                 <span className="flex items-center gap-2">
