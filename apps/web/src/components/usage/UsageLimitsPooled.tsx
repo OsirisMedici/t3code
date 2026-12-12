@@ -39,7 +39,9 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import type { UsageProviderKind } from "@t3tools/contracts";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { PROVIDER_ORDER, orderByProviderPreference } from "./usageProviders";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -802,9 +804,11 @@ function PoolSection({
 
 export function UsageLimitsPooled({
   presentations,
+  providerOrder = PROVIDER_ORDER,
   now,
 }: {
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
+  readonly providerOrder?: readonly UsageProviderKind[];
   readonly now: number;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
@@ -812,12 +816,18 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const pools = orderByProviderPreference(
+    collectLimitPools(collectLimitAccounts(presentations), now),
+    providerOrder,
+    (pool) => pool.driver,
+  );
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
-  const unplacedLinks = externalLinks.filter(
-    (link) => !pools.some((pool) => pool.driver === link.driver),
+  const unplacedLinks = orderByProviderPreference(
+    externalLinks.filter((link) => !pools.some((pool) => pool.driver === link.driver)),
+    providerOrder,
+    (link) => link.driver,
   );
   return (
     <div className="flex flex-col gap-8">
