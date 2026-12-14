@@ -16,6 +16,7 @@ import {
   ProviderInstanceId,
   type ProviderSessionId,
   ThreadId,
+  TurnItemId,
   ServerSettingsError,
   type ThreadToolOverrides,
   type McpServerProjectOverrides,
@@ -2458,6 +2459,195 @@ it.effect(
           runId,
           text: "yes, push the branch and open a PR",
         });
+
+        // Historical synthetic agent wakes without turn items must not displace newer real turns.
+        const run2Id = idAllocator.derive.run({ threadId, ordinal: 2 });
+        const wakeTime = DateTime.add(now, { seconds: 1 });
+        const latestUserTime = DateTime.add(now, { seconds: 20 });
+        const latestAssistantTime = DateTime.add(now, { seconds: 25 });
+        const wakeEvents = yield* Effect.forEach(
+          [
+            "Update on pull request #265: All 2 checks passed.",
+            "Background task completed.",
+            "Background task completed.",
+            "Continue where you left off.",
+            "Background task completed.",
+            "Background task completed.",
+          ],
+          (text, index) =>
+            Effect.gen(function* () {
+              const at = DateTime.add(wakeTime, { seconds: index });
+              return {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "message.updated" as const,
+                threadId,
+                runId,
+                occurredAt: at,
+                payload: {
+                  createdBy: "agent" as const,
+                  creationSource: "server" as const,
+                  id: MessageId.make(`msg-wake-${index}`),
+                  threadId,
+                  runId,
+                  nodeId: null,
+                  role: "user" as const,
+                  text,
+                  attachments: [],
+                  streaming: false,
+                  createdAt: at,
+                  updatedAt: at,
+                },
+              };
+            }),
+        );
+        yield* eventSink.write({
+          events: [
+            ...wakeEvents,
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: run2Id,
+              occurredAt: latestUserTime,
+              payload: {
+                createdBy: "user",
+                creationSource: "web",
+                id: MessageId.make("msg-user-2"),
+                threadId,
+                runId: run2Id,
+                nodeId: null,
+                role: "user",
+                text: "Is PR #265 merged?",
+                attachments: [],
+                streaming: false,
+                createdAt: latestUserTime,
+                updatedAt: latestUserTime,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              runId: run2Id,
+              occurredAt: latestUserTime,
+              payload: {
+                createdBy: "user",
+                creationSource: "web",
+                id: TurnItemId.make("turn-item-user-2"),
+                threadId,
+                runId: run2Id,
+                nodeId: idAllocator.derive.rootNode({ runId: run2Id }),
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 200_000_001,
+                status: "completed",
+                title: "User message",
+                startedAt: latestUserTime,
+                completedAt: latestUserTime,
+                updatedAt: latestUserTime,
+                type: "user_message",
+                messageId: MessageId.make("msg-user-2"),
+                inputIntent: "turn_start",
+                text: "Is PR #265 merged?",
+                attachments: [],
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: run2Id,
+              occurredAt: latestAssistantTime,
+              payload: {
+                createdBy: "agent",
+                creationSource: "server",
+                id: MessageId.make("msg-assistant-2"),
+                threadId,
+                runId: run2Id,
+                nodeId: null,
+                role: "assistant",
+                text: "PR #265 is already merged into main. Nothing else is pending.",
+                attachments: [],
+                streaming: false,
+                createdAt: latestAssistantTime,
+                updatedAt: latestAssistantTime,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              runId: run2Id,
+              occurredAt: latestAssistantTime,
+              payload: {
+                id: TurnItemId.make("turn-item-assistant-2"),
+                threadId,
+                runId: run2Id,
+                nodeId: idAllocator.derive.rootNode({ runId: run2Id }),
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 200_000_002,
+                status: "completed",
+                title: "Assistant message",
+                startedAt: latestAssistantTime,
+                completedAt: latestAssistantTime,
+                updatedAt: latestAssistantTime,
+                type: "assistant_message",
+                messageId: MessageId.make("msg-assistant-2"),
+                text: "PR #265 is already merged into main. Nothing else is pending.",
+                streaming: false,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.updated",
+              threadId,
+              runId: run2Id,
+              occurredAt: latestAssistantTime,
+              payload: {
+                id: run2Id,
+                threadId,
+                ordinal: 2,
+                providerInstanceId: ProviderInstanceId.make("antigravity"),
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("antigravity"),
+                  model: "gemini-4-neon",
+                },
+                providerThreadId: null,
+                userMessageId: MessageId.make("msg-user-2"),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: latestUserTime,
+                startedAt: latestUserTime,
+                completedAt: latestAssistantTime,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+
+        yield* manager.schedulePromptSuggestionFallback!({
+          threadId,
+          runId: run2Id,
+          driver: ProviderDriverKind.make("antigravity"),
+          cwd: "/tmp",
+        });
+
+        const secondRequest = yield* Queue.take(generatedInputs);
+        assert.include(secondRequest.conversation, "PR #265 is already merged into main.");
+        assert.notInclude(secondRequest.conversation, "Background task completed.");
+        assert.notInclude(secondRequest.conversation, "All 2 checks passed");
+        assert.isTrue(
+          secondRequest.conversation.endsWith(
+            "Assistant: PR #265 is already merged into main. Nothing else is pending.",
+          ),
+        );
       }).pipe(
         Effect.provide(
           layerTest({

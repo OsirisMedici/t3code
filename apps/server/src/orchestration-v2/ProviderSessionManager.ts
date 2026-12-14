@@ -4102,7 +4102,7 @@ export const layerWithOptions = (
             const records = yield* projectionStore.getThreadRecords(
               input.threadId,
               ["messages", "runs"],
-              { messageRoles: ["user", "assistant"] },
+              { messageRoles: ["user", "assistant"], recentMessageLimit: 32, latestRunLimit: 1 },
             );
             if (records.thread.deletedAt !== null || isDelegatedAppThread(records.thread)) {
               return;
@@ -4157,7 +4157,9 @@ export const layerWithOptions = (
             ) {
               return;
             }
-            const after = yield* projectionStore.getThreadRecords(input.threadId, ["runs"]);
+            const after = yield* projectionStore.getThreadRecords(input.threadId, ["runs"], {
+              latestRunLimit: 1,
+            });
             if (
               after.thread.deletedAt !== null ||
               after.runs.at(-1)?.id !== input.runId ||
