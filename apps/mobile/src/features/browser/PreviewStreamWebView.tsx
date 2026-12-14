@@ -1,3 +1,4 @@
+import { useControlTheme } from "../../components/ui/useControlTheme";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -259,6 +260,12 @@ function PreviewStreamDocumentView({
   readonly onRecoverProcess: () => boolean;
 }) {
   const webView = useRef<WebView<object>>(null);
+  const ink = useControlTheme().colors["--color-primary"];
+  const applyInk = `document.documentElement.style.setProperty("--primary",${JSON.stringify(ink)});true;`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- recolor the mounted WebView without restarting its stream
+  useLayoutEffect(() => {
+    webView.current?.injectJavaScript(applyInk);
+  }, [applyInk]);
   const gt = useGT();
   const messages = useMessages();
   const active = useRef(false);
@@ -382,6 +389,7 @@ function PreviewStreamDocumentView({
       ) : null}
       <View className="relative flex-1">
         <WebView<object>
+          onLoad={() => webView.current?.injectJavaScript(applyInk)}
           ref={webView}
           source={source}
           originWhitelist={["*"]}

@@ -1,3 +1,4 @@
+import { recordingCursorColor } from "@t3tools/shared/agentCursorDom";
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
@@ -91,6 +92,10 @@ export function start(configuration: PreviewStreamConfiguration) {
   let size: { width: number; height: number } | null = null;
   let cap: { width: number; height: number } | null = null;
   let client: PreviewStreamClient | null = null;
+  const syncInk = () =>
+    client?.send({ type: "cursorColor", color: recordingCursorColor(document) });
+  const themeObserver = new MutationObserver(syncInk);
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
   let control: PreviewStreamControl | null = null;
   let resizeTimer: ReturnType<typeof setTimeout> | null = null;
   let wheelFrame: number | null = null;
@@ -201,6 +206,7 @@ export function start(configuration: PreviewStreamConfiguration) {
         onControl: (nextControl) => {
           const previous = control;
           control = nextControl;
+          if (nextControl.canOperate && !previous?.canOperate) syncInk();
           // An HTTP challenge can pause the page before it draws the first frame.
           if (nextControl.dialog?.type === "auth" && !streaming && !stopped)
             reportStatus("streaming");
@@ -294,6 +300,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       offsetX: (box.width - width) / 2,
       offsetY: (box.height - height) / 2,
       sequence: pointer.sequence,
+      target: pointer.target,
       phase,
       released: false,
     };
@@ -703,6 +710,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
       agentCursor.dispose();
       painter.stop();
+      themeObserver.disconnect();
       client?.stop();
       client = null;
       track?.stop();

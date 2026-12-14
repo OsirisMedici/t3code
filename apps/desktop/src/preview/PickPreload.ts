@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
+import { isAgentCursorTarget } from "@t3tools/shared/agentCursor";
 import { ipcRenderer } from "electron";
 import { matchesKeybindingShortcut } from "@t3tools/shared/keybindingMatching";
 import type {
@@ -89,6 +90,7 @@ ipcRenderer.on(
       recordingCursor ??= installRecordingCursor(document, window, options, (input) =>
         ipcRenderer.send(RECORDING_INPUT_CHANNEL, input),
       );
+      if (annotationTheme) recordingCursor.setAccent(annotationTheme.primary);
       if (controller === "agent" || controller === "human" || controller === "none")
         recordingCursor.setController(controller);
     } else {
@@ -140,7 +142,11 @@ ipcRenderer.on(RECORDING_POINTER_CHANNEL, (_event, point: unknown) => {
     Number.isFinite(point.y)
   )
     recordingCursor?.move(
-      { x: point.x, y: point.y },
+      {
+        x: point.x,
+        y: point.y,
+        target: "target" in point && isAgentCursorTarget(point.target) ? point.target : undefined,
+      },
       "phase" in point && (point.phase === "click" || point.phase === "release")
         ? point.phase
         : "move",
@@ -2034,6 +2040,7 @@ ipcRenderer.on(ANNOTATION_SEND_ENABLED_CHANNEL, (_event, enabled: boolean) => {
 });
 ipcRenderer.on(ANNOTATION_THEME_CHANNEL, (_event, theme: DesktopPreviewAnnotationTheme) => {
   annotationTheme = theme;
+  recordingCursor?.setAccent(theme.primary);
   activeSession?.applyTheme(theme);
 });
 ipcRenderer.on(CANCEL_PICK_CHANNEL, () => activeSession?.teardown(false));

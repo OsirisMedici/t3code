@@ -160,23 +160,33 @@ const targetLocator = (
   return page.locator(selector);
 };
 
-/** `aim` glides the cursor without holding up the action; `move` and `click` wait for its lead. */
+/** A click contains its destination. The renderer handles the glide and press together. */
+export type CursorPoint = {
+  readonly x: number;
+  readonly y: number;
+  readonly target?: import("@t3tools/contracts").AgentCursorTarget | undefined;
+};
 export type PointerReporter = (
-  point: { readonly x: number; readonly y: number },
+  point: CursorPoint,
   phase: "move" | "click" | "aim",
 ) => Promise<void>;
 const noPointer: PointerReporter = async () => {};
 const AIM_BOX_TIMEOUT_MS = 500;
 
 /** Shows the agent heading for a field while the keys or the choice go ahead without waiting. */
-const aimAt = (locator: Locator | null, pointer: PointerReporter) => {
+const atCenter = (
+  box: { x: number; y: number; width: number; height: number },
+  tool: "type" | "select" | "point" | "drag",
+): CursorPoint => ({
+  x: box.x + box.width / 2,
+  y: box.y + box.height / 2,
+  target: { tool, width: box.width, height: box.height },
+});
+const aimAt = (locator: Locator | null, pointer: PointerReporter, tool: "type" | "select") => {
   if (locator === null || pointer === noPointer) return;
   void locator
     .boundingBox({ timeout: AIM_BOX_TIMEOUT_MS })
-    .then(
-      (box) => box && pointer({ x: box.x + box.width / 2, y: box.y + box.height / 2 }, "aim"),
-      constVoid,
-    );
+    .then((box) => box && pointer(atCenter(box, tool), "aim"), constVoid);
 };
 
 // Locator.scrollIntoViewIfNeeded resolves its node once and fails when the page replaces it; the
@@ -202,11 +212,12 @@ const targetPoint = async (
   locator: Locator | null,
   input: { readonly x?: number | undefined; readonly y?: number | undefined },
   timeout: () => number,
+  tool: "point" | "drag" = "point",
 ) => {
   if (locator === null) return { x: input.x ?? 0, y: input.y ?? 0 };
   await scrollIntoView(locator, timeout());
   const box = await locator.boundingBox({ timeout: timeout() });
-  if (box) return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  if (box) return atCenter(box, tool);
   const viewport = page.viewportSize();
   return { x: (viewport?.width ?? 0) / 2, y: (viewport?.height ?? 0) / 2 };
 };
@@ -1037,7 +1048,7 @@ const clickTarget = async (
   } finally {
     page.off("dialog", onDialog);
   }
-  return point;
+  return { x: point.x, y: point.y };
 };
 
 type FocusCandidate = {
@@ -1156,7 +1167,7 @@ export const type = async (
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
-  aimAt(locator, pointer);
+  aimAt(locator, pointer, "type");
   if (locator !== null && input.clear) {
     // Pickers and sliders take a value such as 2026-01-31 only from fill, and some reject an empty one.
     const timeout = remaining();
@@ -1209,7 +1220,7 @@ export const select = async (
   pointer: PointerReporter = noPointer,
 ): Promise<PreviewAutomationSelectResult> => {
   const locator = targetLocator(page, input)!;
-  aimAt(locator, pointer);
+  aimAt(locator, pointer, "select");
   const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const options = await locator.evaluate(
     (element) =>
@@ -1258,7 +1269,7 @@ export const drag = async (
   const remaining = () => Math.max(1, deadline - Date.now());
   const source = targetLocator(page, { locator: input.source })!;
   const target = targetLocator(page, { locator: input.target })!;
-  await pointer(await targetPoint(page, source, {}, remaining), "move");
+  await pointer(await targetPoint(page, source, {}, remaining, "drag"), "move");
   // Observe drag rejection immediately; an unhandled rejection during cursor movement exits the server.
   // Chromium delivers a single move before dragstart; steps give the page mousemoves during the drag.
   const dragFailure = source.dragTo(target, { timeout: remaining(), steps: 5 }).then(
@@ -1266,7 +1277,7 @@ export const drag = async (
     (error: unknown) => ({ error }),
   );
   const end = await target.boundingBox({ timeout: remaining() }).catch(() => null);
-  if (end) await pointer({ x: end.x + end.width / 2, y: end.y + end.height / 2 }, "move");
+  if (end) await pointer(atCenter(end, "drag"), "move");
   const failure = await dragFailure;
   if (failure) throw failure.error;
 };
@@ -1445,7 +1456,10 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
   let frame = null;
   let cursor = null;
   let press = null;
-  const AGENT_CURSOR_PATH = new Path2D(${JSON.stringify(AgentCursor.AGENT_CURSOR_PATH)});
+  const icons=Object.fromEntries(Object.entries(${JSON.stringify(AgentCursor.AGENT_CURSOR_ICONS)}).map(([k,v])=>[k,{...v,path:new Path2D(v.path),fold:new Path2D(v.fold)}]));
+  let ink=${JSON.stringify(AgentCursor.AGENT_CURSOR_FILL)};
+  let target=null;
+  let actionAt=0;
   let ringTimer = null;
   let idleTimer = null;
   let scale = 1;
@@ -1510,17 +1524,26 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
       const pressed = pressAt(now);
       const tipX = offsetX + point.x * scale;
       const tipY = offsetY + point.y * scale;
-      const haloX = tipX + ${AgentCursor.AGENT_CURSOR_HALO_OFFSET_PX} * scale;
-      const haloY = tipY + ${AgentCursor.AGENT_CURSOR_HALO_OFFSET_PX} * scale;
+      const age=now-actionAt,arrival=cursor.ms*${AgentCursor.AGENT_CURSOR_REVEAL_SHARE};
+      const icon=target && age>=arrival && age<${AgentCursor.AGENT_CURSOR_IDLE_MS} ? icons[target.tool] : icons.arrow;
+      if(target && age>=arrival && age<arrival+720 && target.width<=720 && target.height<=220){
+        context.strokeStyle=ink;context.globalAlpha=0.85*(1-(age-arrival)/720);
+        context.lineWidth=1.5*scale;
+        context.beginPath();
+        context.roundRect(offsetX+(cursor.x-target.width/2)*scale,offsetY+(cursor.y-target.height/2)*scale,target.width*scale,target.height*scale,9*scale);
+        context.stroke();context.globalAlpha=1;
+      }
+      const haloX = tipX;
+      const haloY = tipY;
       const haloRadius = ${AgentCursor.AGENT_CURSOR_HALO_PX / 2} * scale;
       const halo = context.createRadialGradient(haloX, haloY, 0, haloX, haloY, haloRadius);
-      for (const [at, alpha] of ${JSON.stringify(AgentCursor.AGENT_CURSOR_HALO_STOPS)}) halo.addColorStop(at, "rgba(30,35,45," + alpha + ")");
+      for (const [at, alpha] of ${JSON.stringify(AgentCursor.AGENT_CURSOR_HALO_STOPS)}) halo.addColorStop(at, "color-mix(in srgb,"+ink+" "+alpha*100+"%,transparent)");
       context.fillStyle = halo;
       context.fillRect(haloX - haloRadius, haloY - haloRadius, haloRadius * 2, haloRadius * 2);
       if (pressed.ring !== null) {
         context.beginPath();
         context.arc(tipX, tipY, ${AgentCursor.AGENT_CURSOR_RING_PX / 2} * (0.35 + 0.65 * pressed.ring) * scale, 0, Math.PI * 2);
-        context.strokeStyle = "rgba(107,114,128," + (0.5 * (1 - pressed.ring)) + ")";
+        context.strokeStyle = "color-mix(in srgb,"+ink+" "+(72*(1-pressed.ring))+"%,transparent)";
         context.lineWidth = 2 * scale;
         context.stroke();
       }
@@ -1529,18 +1552,32 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
       context.translate(tipX, tipY);
       context.rotate(point.tilt * Math.PI / 180);
       context.scale(s, s);
-      context.translate(-${AgentCursor.AGENT_CURSOR_TIP}, -${AgentCursor.AGENT_CURSOR_TIP});
-      context.lineWidth = 1.9 * 2;
+      context.translate(-icon.tipX,-icon.tipY);
+      context.lineWidth = 1.9;
       context.lineJoin = "round";
       context.strokeStyle = ${JSON.stringify(AgentCursor.AGENT_CURSOR_STROKE)};
       context.shadowColor = "rgba(0,0,0,0.28)";
       context.shadowBlur = 1.5 * scale;
       context.shadowOffsetY = scale;
-      context.stroke(AGENT_CURSOR_PATH);
+      context.stroke(icon.path);
       context.shadowColor = "transparent";
-      context.fillStyle = ${JSON.stringify(AgentCursor.AGENT_CURSOR_FILL)};
-      context.fill(AGENT_CURSOR_PATH);
+      context.fillStyle=ink;
+      context.fill(icon.path);
+      context.fillStyle="color-mix(in srgb,"+ink+" 55%,white)";
+      context.fill(icon.fold);
       context.restore();
+      if(age>=${AgentCursor.AGENT_CURSOR_IDLE_MS}){
+        context.fillStyle=ink;
+        context.beginPath();
+        context.roundRect(tipX+10*scale,tipY-31*scale,38*scale,21*scale,11*scale);
+        context.fill();
+        context.fillStyle="white";
+        for(let i=0;i<3;i++){
+          context.beginPath();
+          context.arc(tipX+(20+9*i)*scale,tipY-20.5*scale,2*scale,0,Math.PI*2);
+          context.fill();
+        }
+      }
     }
   };
   window.__t3Recorder = {
@@ -1589,12 +1626,19 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
       await started;
       return true;
     },
-    cursor(x, y, click, ms, tilt) {
+    cursor(x, y, click, ms, tilt, nextTarget, color) {
+      target=nextTarget;
+      ink=color || ${JSON.stringify(AgentCursor.AGENT_CURSOR_FILL)};
+      actionAt=performance.now();
       if (tooLarge) return;
       const now = performance.now();
       // The idle repaint animates the glide; a retarget eases on from wherever the cursor is.
       const from = cursor ? cursorAt(now) : { x, y, tilt: 0 };
       if (!cursor || cursor.x !== x || cursor.y !== y) cursor = { fromX: from.x, fromY: from.y, fromTilt: from.tilt, x, y, tilt, ms, at: now };
+      if (!click && press && press.at > now) {
+        clearInterval(ringTimer);
+        press = null;
+      }
       if (click) {
         press = { at: Math.max(now, cursor.at + cursor.ms * ${AgentCursor.AGENT_CURSOR_PRESS_AT_SHARE}) };
         clearInterval(ringTimer);
