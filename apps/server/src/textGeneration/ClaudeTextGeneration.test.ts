@@ -208,6 +208,33 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
       ),
   );
 
+  it.effect("generates prompt suggestions outside the project working directory", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({
+          structured_output: {
+            suggestion: "Run the tests",
+          },
+        }),
+        cwdMustNotBe: process.cwd(),
+        stdinMustContain: "Assistant: Fixed the bug.",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const generated = yield* textGeneration.generatePromptSuggestion({
+            cwd: process.cwd(),
+            conversation: "User: Fix it\n\nAssistant: Fixed the bug.",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+            },
+          });
+
+          expect(generated.suggestion).toBe("Run the tests");
+        }),
+    ),
+  );
+
   it.effect.each([
     // A rejection of this request's images says nothing about the model.
     {
