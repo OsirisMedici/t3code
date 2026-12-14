@@ -22,6 +22,7 @@ import {
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
 } from "@t3tools/contracts";
+import * as AgentCursor from "@t3tools/shared/agentCursor";
 import { constVoid } from "effect/Function";
 import * as Schema from "effect/Schema";
 import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";
@@ -159,11 +160,24 @@ const targetLocator = (
   return page.locator(selector);
 };
 
+/** `aim` glides the cursor without holding up the action; `move` and `click` wait for its lead. */
 export type PointerReporter = (
   point: { readonly x: number; readonly y: number },
-  phase: "move" | "click",
+  phase: "move" | "click" | "aim",
 ) => Promise<void>;
 const noPointer: PointerReporter = async () => {};
+const AIM_BOX_TIMEOUT_MS = 500;
+
+/** Shows the agent heading for a field while the keys or the choice go ahead without waiting. */
+const aimAt = (locator: Locator | null, pointer: PointerReporter) => {
+  if (locator === null || pointer === noPointer) return;
+  void locator
+    .boundingBox({ timeout: AIM_BOX_TIMEOUT_MS })
+    .then(
+      (box) => box && pointer({ x: box.x + box.width / 2, y: box.y + box.height / 2 }, "aim"),
+      constVoid,
+    );
+};
 
 // Locator.scrollIntoViewIfNeeded resolves its node once and fails when the page replaces it; the
 // input actions after it re-resolve, so the scroll does too, within the same timeout.
@@ -1132,12 +1146,17 @@ const typeKeys = async (page: Page, text: string, timeoutMs: number, deadline: n
   }
 };
 
-export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
+export const type = async (
+  page: Page,
+  input: PreviewAutomationTypeInput,
+  pointer: PointerReporter = noPointer,
+) => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
+  aimAt(locator, pointer);
   if (locator !== null && input.clear) {
     // Pickers and sliders take a value such as 2026-01-31 only from fill, and some reject an empty one.
     const timeout = remaining();
@@ -1187,8 +1206,10 @@ export const hover = async (
 export const select = async (
   page: Page,
   input: PreviewAutomationSelectInput,
+  pointer: PointerReporter = noPointer,
 ): Promise<PreviewAutomationSelectResult> => {
   const locator = targetLocator(page, input)!;
+  aimAt(locator, pointer);
   const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const options = await locator.evaluate(
     (element) =>
@@ -1412,9 +1433,6 @@ export const parseNetError = (errorText: string) => {
   return { description, code: NET_ERROR_CODES[description] ?? -2 };
 };
 
-/** How long a recorded agent cursor eases toward its target; actions wait for it before dispatching. */
-export const RECORDING_CURSOR_GLIDE_MS = 300;
-
 export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => `(() => {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
@@ -1426,17 +1444,51 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
   let tooLarge = false;
   let frame = null;
   let cursor = null;
-  let ring = null;
-  const AGENT_CURSOR_PATH = new Path2D("M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z");
+  let press = null;
+  const AGENT_CURSOR_PATH = new Path2D(${JSON.stringify(AgentCursor.AGENT_CURSOR_PATH)});
   let ringTimer = null;
   let idleTimer = null;
   let scale = 1;
   let offsetX = 0;
   let offsetY = 0;
+  // The live cursor eases with CSS cubic-beziers; the same curves, solved by bisection.
+  const bezier = ([x1, y1, x2, y2]) => (t) => {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    const at = (a, b, u) => 3 * (1 - u) * (1 - u) * u * a + 3 * (1 - u) * u * u * b + u * u * u;
+    let lo = 0;
+    let hi = 1;
+    let u = t;
+    for (let i = 0; i < 24; i += 1) {
+      u = (lo + hi) / 2;
+      if (at(x1, x2, u) < t) lo = u;
+      else hi = u;
+    }
+    return at(y1, y2, u);
+  };
+  const easeX = bezier(${JSON.stringify(AgentCursor.AGENT_CURSOR_EASE_X)});
+  const easeY = bezier(${JSON.stringify(AgentCursor.AGENT_CURSOR_EASE_Y)});
+  const TILT_IN = ${AgentCursor.AGENT_CURSOR_TILT_IN_SHARE};
   const cursorAt = (now) => {
-    const t = Math.min(1, Math.max(0, (now - cursor.at) / ${RECORDING_CURSOR_GLIDE_MS}));
-    const eased = 1 - (1 - t) ** 3;
-    return { x: cursor.fromX + (cursor.x - cursor.fromX) * eased, y: cursor.fromY + (cursor.y - cursor.fromY) * eased };
+    const t = cursor.ms > 0 ? Math.min(1, Math.max(0, (now - cursor.at) / cursor.ms)) : 1;
+    // Lean toward the heading early in the glide, then settle upright on arrival.
+    const lean = t < TILT_IN ? 1 - (1 - t / TILT_IN) ** 3 : 1 - ((t - TILT_IN) / (1 - TILT_IN)) ** 2 * (3 - 2 * ((t - TILT_IN) / (1 - TILT_IN)));
+    const tilt = t < TILT_IN ? cursor.fromTilt + (cursor.tilt - cursor.fromTilt) * lean : cursor.tilt * lean;
+    return {
+      x: cursor.fromX + (cursor.x - cursor.fromX) * easeX(t),
+      y: cursor.fromY + (cursor.y - cursor.fromY) * easeY(t),
+      tilt,
+    };
+  };
+  const pressAt = (now) => {
+    if (!press) return { scale: 1, ring: null };
+    const age = now - press.at;
+    const down = ${AgentCursor.AGENT_CURSOR_PRESS_DOWN_MS};
+    const up = ${AgentCursor.AGENT_CURSOR_PRESS_UP_MS};
+    const low = ${AgentCursor.AGENT_CURSOR_PRESS_SCALE};
+    const pressScale = age < 0 ? 1 : age < down ? 1 - (1 - low) * (age / down) : age < down + up ? low + (1 - low) * (1 - (1 - (age - down) / up) ** 3) : 1;
+    const ringAge = age / ${AgentCursor.AGENT_CURSOR_RING_MS};
+    return { scale: pressScale, ring: ringAge >= 0 && ringAge < 1 ? 1 - (1 - ringAge) ** 3 : null };
   };
   const paint = () => {
     if (!frame) return;
@@ -1452,33 +1504,42 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
     }
     context.drawImage(frame, offsetX, offsetY, width, height);
     scale = (width / frame.width) * frame.cssScale;
-    if (ring) {
-      const age = (now - ring.at) / 400;
-      if (age >= 0 && age < 1) {
+    if (cursor) {
+      // The agent cursor drawn as in the live panel, never the human arrow.
+      const point = cursorAt(now);
+      const pressed = pressAt(now);
+      const tipX = offsetX + point.x * scale;
+      const tipY = offsetY + point.y * scale;
+      const haloX = tipX + ${AgentCursor.AGENT_CURSOR_HALO_OFFSET_PX} * scale;
+      const haloY = tipY + ${AgentCursor.AGENT_CURSOR_HALO_OFFSET_PX} * scale;
+      const haloRadius = ${AgentCursor.AGENT_CURSOR_HALO_PX / 2} * scale;
+      const halo = context.createRadialGradient(haloX, haloY, 0, haloX, haloY, haloRadius);
+      for (const [at, alpha] of ${JSON.stringify(AgentCursor.AGENT_CURSOR_HALO_STOPS)}) halo.addColorStop(at, "rgba(30,35,45," + alpha + ")");
+      context.fillStyle = halo;
+      context.fillRect(haloX - haloRadius, haloY - haloRadius, haloRadius * 2, haloRadius * 2);
+      if (pressed.ring !== null) {
         context.beginPath();
-        context.arc(offsetX + ring.x * scale, offsetY + ring.y * scale, (8 + 18 * age) * scale, 0, Math.PI * 2);
-        context.strokeStyle = "rgba(59,130,246," + (0.9 * (1 - age)) + ")";
-        context.lineWidth = 3 * scale;
+        context.arc(tipX, tipY, ${AgentCursor.AGENT_CURSOR_RING_PX / 2} * (0.35 + 0.65 * pressed.ring) * scale, 0, Math.PI * 2);
+        context.strokeStyle = "rgba(107,114,128," + (0.5 * (1 - pressed.ring)) + ")";
+        context.lineWidth = 2 * scale;
         context.stroke();
       }
-    }
-    if (cursor) {
-      // The agent cursor (lucide MousePointer2, as in the live panel), never the human arrow.
-      const s = 20 / 24 * scale;
-      const point = cursorAt(now);
+      const s = ${AgentCursor.AGENT_CURSOR_SIZE_PX} / 24 * scale * pressed.scale;
       context.save();
-      context.translate(offsetX + point.x * scale - 2 * scale, offsetY + point.y * scale - 2 * scale);
+      context.translate(tipX, tipY);
+      context.rotate(point.tilt * Math.PI / 180);
       context.scale(s, s);
-      context.lineWidth = 2;
+      context.translate(-${AgentCursor.AGENT_CURSOR_TIP}, -${AgentCursor.AGENT_CURSOR_TIP});
+      context.lineWidth = 1.9 * 2;
       context.lineJoin = "round";
-      context.lineCap = "round";
-      context.fillStyle = "#fff";
-      context.strokeStyle = "#2563eb";
-      context.shadowColor = "rgba(0,0,0,0.25)";
-      context.shadowBlur = 2;
-      context.fill(AGENT_CURSOR_PATH);
-      context.shadowColor = "transparent";
+      context.strokeStyle = ${JSON.stringify(AgentCursor.AGENT_CURSOR_STROKE)};
+      context.shadowColor = "rgba(0,0,0,0.28)";
+      context.shadowBlur = 1.5 * scale;
+      context.shadowOffsetY = scale;
       context.stroke(AGENT_CURSOR_PATH);
+      context.shadowColor = "transparent";
+      context.fillStyle = ${JSON.stringify(AgentCursor.AGENT_CURSOR_FILL)};
+      context.fill(AGENT_CURSOR_PATH);
       context.restore();
     }
   };
@@ -1528,18 +1589,18 @@ export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => 
       await started;
       return true;
     },
-    cursor(x, y, click) {
+    cursor(x, y, click, ms, tilt) {
       if (tooLarge) return;
       const now = performance.now();
       // The idle repaint animates the glide; a retarget eases on from wherever the cursor is.
-      const from = cursor ? cursorAt(now) : { x, y };
-      if (!cursor || cursor.x !== x || cursor.y !== y) cursor = { fromX: from.x, fromY: from.y, x, y, at: now };
+      const from = cursor ? cursorAt(now) : { x, y, tilt: 0 };
+      if (!cursor || cursor.x !== x || cursor.y !== y) cursor = { fromX: from.x, fromY: from.y, fromTilt: from.tilt, x, y, tilt, ms, at: now };
       if (click) {
-        ring = { x, y, at: Math.max(now, cursor.at + ${RECORDING_CURSOR_GLIDE_MS}) };
+        press = { at: Math.max(now, cursor.at + cursor.ms * ${AgentCursor.AGENT_CURSOR_PRESS_AT_SHARE}) };
         clearInterval(ringTimer);
         ringTimer = setInterval(() => {
           paint();
-          if (performance.now() - ring.at > 400) { ring = null; clearInterval(ringTimer); paint(); }
+          if (performance.now() - press.at > ${AgentCursor.AGENT_CURSOR_RING_MS}) { clearInterval(ringTimer); paint(); }
         }, 33);
       }
       paint();

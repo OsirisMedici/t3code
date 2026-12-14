@@ -3772,7 +3772,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   let pointerSequence = 0;
   const emitAgentPointer = Effect.fn("PreviewManager.emitAgentPointer")(function* (pointer: {
     readonly key: { readonly threadId: string; readonly tabId: string };
-    readonly phase: "move" | "click";
+    readonly phase: "move" | "click" | "release";
     readonly x: number;
     readonly y: number;
   }) {

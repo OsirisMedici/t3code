@@ -55,6 +55,7 @@ import {
   truncatePreviewTitle,
 } from "@t3tools/contracts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
+import { agentCursorGlide, agentCursorLeadMs } from "@t3tools/shared/agentCursor";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
@@ -128,8 +129,6 @@ const RECORDING_SCREENCAST = { format: "jpeg", quality: 90, everyNthFrame: 1 } a
 const RECORDING_BINARY_EXPORT_MIN_BYTES = 8 * 1024 * 1024;
 const RECORDING_DOWNLOAD_TIMEOUT_MS = 5_000;
 const decodeViewportSetting = Schema.decodeUnknownSync(PreviewViewportSettingSchema);
-const AGENT_CURSOR_MOVE_MS = 160;
-const AGENT_CURSOR_CLICK_LEAD_MS = 40;
 /** A dialog blocks page script, so a desktop size read gives up after this. */
 const DESKTOP_VIEWPORT_READ_TIMEOUT = "1 second";
 /**
@@ -349,7 +348,7 @@ export type ServerBrowserViewerOutput =
   | { readonly _tag: "clipboard"; readonly text: string }
   | {
       readonly _tag: "pointer";
-      readonly phase: "move" | "click";
+      readonly phase: "move" | "click" | "release";
       readonly x: number;
       readonly y: number;
       readonly sequence: number;
@@ -455,7 +454,7 @@ interface ViewerState {
 
 interface EncoderWindow {
   __t3Recorder: {
-    cursor(x: number, y: number, click: boolean): void;
+    cursor(x: number, y: number, click: boolean, ms: number, tilt: number): void;
     frame(data: string, width: number): Promise<boolean>;
     stop(): Promise<{ mimeType: string | null; count: number; bytes: number }>;
     chunk(index: number): Promise<string>;
@@ -509,6 +508,8 @@ interface ServerTab {
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
   agentOperating: boolean;
+  /** Where the agent cursor last went; cleared when the agent's turn ends and it hides. */
+  agentCursor: { readonly x: number; readonly y: number } | null;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
 
@@ -1444,6 +1445,7 @@ const make = Effect.gen(function* () {
       actionTimeline: [],
       control,
       agentOperating: false,
+      agentCursor: null,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
         pendingFileChooserOffer = pendingFileChooserOffer
@@ -2856,43 +2858,62 @@ const make = Effect.gen(function* () {
     });
 
   let pointerSequence = 0;
+  const pushPointer = (
+    tab: ServerTab,
+    phase: "move" | "click" | "release",
+    { x, y }: { readonly x: number; readonly y: number },
+  ) => {
+    const sequence = ++pointerSequence;
+    for (const viewer of tab.viewers) {
+      if (!viewer.paused) viewer.push({ _tag: "pointer", phase, x, y, sequence });
+    }
+    if (tab.desktop)
+      runFork(
+        desktopChannel.pointer({ threadId: tab.threadId, tabId: tab.tabId }, { phase, x, y }),
+      );
+  };
   const pointerFor =
     (tab: ServerTab): ServerBrowserPage.PointerReporter =>
-    async ({ x, y }, phase) => {
+    async (point, phase) => {
       const encoder = tab.recording?.encoder;
+      const from = tab.agentCursor;
+      tab.agentCursor = point;
       const hasActiveViewer = [...tab.viewers].some((viewer) => !viewer.paused);
-
       if (!hasActiveViewer && !encoder && !tab.desktop) return;
+      const glide = agentCursorGlide(from, point);
       const show = (next: "move" | "click") => {
-        const sequence = ++pointerSequence;
-        for (const viewer of tab.viewers) {
-          if (!viewer.paused) viewer.push({ _tag: "pointer", phase: next, x, y, sequence });
-        }
-        if (tab.desktop)
-          runFork(
-            desktopChannel.pointer(
-              { threadId: tab.threadId, tabId: tab.tabId },
-              { phase: next, x, y },
-            ),
-          );
+        pushPointer(tab, next, point);
         return encoder
           ?.evaluate(
-            ([px, py, click]) =>
-              (globalThis as unknown as EncoderWindow).__t3Recorder?.cursor(px, py, click),
-            [x, y, next === "click"] as const,
+            ([px, py, click, ms, tilt]) =>
+              (globalThis as unknown as EncoderWindow).__t3Recorder?.cursor(
+                px,
+                py,
+                click,
+                ms,
+                tilt,
+              ),
+            [point.x, point.y, next === "click", glide.durationMs, glide.tiltDeg] as const,
           )
           .catch(constVoid);
       };
-      // A recording dispatches only once its cursor glide lands, so the video and the page agree.
-      // The glide starts when the encoder page runs the call, so the wait starts after it has.
-      // A closing or stalled encoder never answers, so that wait is capped at one glide.
-      const glideMs = encoder ? ServerBrowserPage.RECORDING_CURSOR_GLIDE_MS : AGENT_CURSOR_MOVE_MS;
-      await Promise.race([show("move"), sleepUntil(Date.now() + glideMs)]);
-      await sleepUntil(Date.now() + glideMs);
-      if (phase !== "click") return;
-      void show("click");
-      await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
+      const started = show("move");
+      if (phase === "aim") return;
+      // The move goes out first; the action waits only for the eased glide's lead, not its end.
+      // A recording's glide starts when the encoder page runs the call, so wait for that too,
+      // capped at the lead in case a closing encoder never answers.
+      const leadMs = agentCursorLeadMs(from, point);
+      if (encoder) await Promise.race([started, sleepUntil(Date.now() + leadMs)]);
+      await sleepUntil(Date.now() + leadMs);
+      if (phase === "click") void show("click");
     };
+  const releaseAgentCursors = (threadId: string) => {
+    for (const tab of tabs.values()) {
+      if (tab.threadId !== threadId || tab.agentCursor === null) continue;
+      pushPointer(tab, "release", tab.agentCursor);
+      tab.agentCursor = null;
+    }
+  };
 
   const recordAction = <A>(tab: ServerTab, action: string, run: () => Promise<A>): Promise<A> => {
     const event: {
@@ -3416,10 +3437,11 @@ const make = Effect.gen(function* () {
             break;
           case "type":
             await recordAction(tab, "type", () =>
-              ServerBrowserPage.type(tab.page, {
-                ...step,
-                timeoutMs: stepTimeout,
-              } as PreviewAutomationTypeInput),
+              ServerBrowserPage.type(
+                tab.page,
+                { ...step, timeoutMs: stepTimeout } as PreviewAutomationTypeInput,
+                pointerFor(tab),
+              ),
             );
             break;
           case "hover":
@@ -3433,10 +3455,11 @@ const make = Effect.gen(function* () {
             break;
           case "select": {
             const res = await recordAction(tab, "select", () =>
-              ServerBrowserPage.select(tab.page, {
-                ...step,
-                timeoutMs: stepTimeout,
-              } as PreviewAutomationSelectInput),
+              ServerBrowserPage.select(
+                tab.page,
+                { ...step, timeoutMs: stepTimeout } as PreviewAutomationSelectInput,
+                pointerFor(tab),
+              ),
             );
             selected = [...res.selected];
             break;
@@ -3738,7 +3761,11 @@ const make = Effect.gen(function* () {
       case "select":
         return runActionWithChanges(tab, input, deadlineMs, () =>
           recordAction(tab, "select", () =>
-            ServerBrowserPage.select(tab.page, input as PreviewAutomationSelectInput),
+            ServerBrowserPage.select(
+              tab.page,
+              input as PreviewAutomationSelectInput,
+              pointerFor(tab),
+            ),
           ),
         );
       case "drag":
@@ -3759,7 +3786,9 @@ const make = Effect.gen(function* () {
           timeoutMs: Math.max(1, Math.floor(deadlineMs - performance.now())),
         };
         return runActionWithChanges(tab, input, deadlineMs, () =>
-          recordAction(tab, "type", () => ServerBrowserPage.type(tab.page, typeInput)),
+          recordAction(tab, "type", () =>
+            ServerBrowserPage.type(tab.page, typeInput, pointerFor(tab)),
+          ),
         );
       }
       case "press":
@@ -4391,6 +4420,14 @@ const make = Effect.gen(function* () {
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         tab.viewers.add(viewer);
+        // A viewer opened mid-turn finds the cursor parked where the agent left it.
+        if (tab.agentCursor !== null)
+          viewer.push({
+            _tag: "pointer",
+            phase: "move",
+            ...tab.agentCursor,
+            sequence: ++pointerSequence,
+          });
         tab.viewerAttached?.resolve();
         tab.viewerAttached = null;
         reportLiveTabs();
@@ -4669,7 +4706,11 @@ const make = Effect.gen(function* () {
   );
   // The desktop keeps the tabs an agent uses focused until its turn ends, not just per command.
   yield* Stream.fromSubscription(agentTurns).pipe(
-    Stream.runForEach((change) => desktopChannel.turn(change.threadId, change.active)),
+    Stream.runForEach((change) =>
+      Effect.sync(() => {
+        if (!change.active) releaseAgentCursors(change.threadId);
+      }).pipe(Effect.andThen(desktopChannel.turn(change.threadId, change.active))),
+    ),
     Effect.forkScoped,
   );
   // Reconnect returned pages immediately so all clients keep receiving URL and title changes.

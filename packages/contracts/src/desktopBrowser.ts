@@ -34,7 +34,8 @@ export const DesktopBrowserCommand = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("pointer"),
     ...TabKey,
-    phase: Schema.Literals(["move", "click"]),
+    /** `release` hides the cursor when the agent's turn ends. */
+    phase: Schema.Literals(["move", "click", "release"]),
     x: Schema.Finite,
     y: Schema.Finite,
   }),

@@ -645,7 +645,8 @@ export const DesktopPreviewTabIdSchema = Schema.String.check(Schema.isTrimmed())
 
 export interface DesktopPreviewPointerEvent {
   tabId: string;
-  phase: "move" | "click";
+  /** `release` hides the cursor when the agent's turn ends. */
+  phase: "move" | "click" | "release";
   x: number;
   y: number;
   sequence: number;

@@ -585,8 +585,9 @@ describe("server browser click", () => {
 });
 
 describe("recording encoder cursor", () => {
-  it("glides the agent cursor to its target and rings the click on arrival", async () => {
+  it("glides the agent cursor to its target and presses the click on arrival", async () => {
     let now = 0;
+    let placing = false;
     const drawn: Array<{
       readonly at: number;
       readonly kind: "cursor" | "ring";
@@ -595,13 +596,21 @@ describe("recording encoder cursor", () => {
     const context = {
       drawImage: () => {},
       fillRect: () => {},
-      save: () => {},
+      save: () => {
+        placing = true;
+      },
       restore: () => {},
       scale: () => {},
+      rotate: () => {},
       fill: () => {},
       stroke: () => {},
       beginPath: () => {},
-      translate: (x: number) => drawn.push({ at: now, kind: "cursor", x: x + 2 }),
+      createRadialGradient: () => ({ addColorStop: () => {} }),
+      // The first translate after save places the arrow's tip.
+      translate: (x: number) => {
+        if (placing) drawn.push({ at: now, kind: "cursor", x });
+        placing = false;
+      },
       arc: (x: number) => drawn.push({ at: now, kind: "ring", x }),
     };
     class FakeRecorder {
@@ -629,27 +638,29 @@ describe("recording encoder cursor", () => {
       window: {} as {
         __t3Recorder?: {
           frame(data: string, width: number): Promise<boolean>;
-          cursor(x: number, y: number, click: boolean): void;
+          cursor(x: number, y: number, click: boolean, ms: number, tilt: number): void;
         };
       },
     });
     NodeVM.runInContext(ServerBrowserPage.recordingEncoderScript(30), sandbox);
     const recorder = sandbox.window.__t3Recorder!;
     await recorder.frame("", 100);
-    recorder.cursor(0, 0, false);
+    recorder.cursor(0, 0, false, 0, 0);
     now = 1000;
-    recorder.cursor(80, 0, false);
-    const glide = ServerBrowserPage.RECORDING_CURSOR_GLIDE_MS;
+    const glide = 500;
+    recorder.cursor(80, 0, false, glide, 20);
     const at = (time: number, kind: "cursor" | "ring") =>
       drawn.findLast((entry) => entry.at === time && entry.kind === kind)?.x;
 
-    now = 1000 + glide / 2;
-    recorder.cursor(80, 0, true);
-    expect(at(now, "cursor")).toBeCloseTo(70);
+    now = 1000 + glide / 4;
+    recorder.cursor(80, 0, true, 0, 0);
+    // Eased out: past halfway a quarter of the way in, not there yet, and not pressed yet.
+    expect(at(now, "cursor")).toBeGreaterThan(40);
+    expect(at(now, "cursor")).toBeLessThan(80);
     expect(at(now, "ring")).toBeUndefined();
 
     now = 1000 + glide + 100;
-    recorder.cursor(80, 0, false);
+    recorder.cursor(80, 0, false, 0, 0);
     expect(at(now, "cursor")).toBe(80);
     expect(at(now, "ring")).toBe(80);
   });

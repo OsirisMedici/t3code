@@ -1,7 +1,5 @@
-import type {
-  DesktopPreviewAnnotationTheme,
-  DesktopPreviewRecordingInput,
-} from "@t3tools/contracts";
+import type { DesktopPreviewRecordingInput } from "@t3tools/contracts";
+import { mountAgentCursor, type AgentCursorFrame } from "@t3tools/shared/agentCursorDom";
 
 import {
   DEFAULT_RECORDING_INPUT_OPTIONS,
@@ -26,7 +24,7 @@ export function installRecordingCursor(
 ) {
   const style = document.createElement("style");
   style.textContent =
-    "html, html * { cursor: none !important; } [data-t3code-recording-cursor]::backdrop, [data-t3code-recording-agent-cursor]::backdrop { display: none !important; } @media (prefers-reduced-motion: reduce) { [data-t3code-recording-agent-cursor] { transition: none !important; } }";
+    "html, html * { cursor: none !important; } [data-t3code-recording-cursor]::backdrop, [data-t3code-recording-agent-cursor]::backdrop { display: none !important; }";
   const cursor = document.createElement("div");
   cursor.setAttribute("aria-hidden", "true");
   cursor.setAttribute("data-t3code-recording-cursor", "");
@@ -58,30 +56,8 @@ export function installRecordingCursor(
   agentCursor.popover = "manual";
   agentCursor.style.cssText =
     POPOVER_RESET +
-    "position:fixed;left:0;top:0;width:20px;height:20px;pointer-events:none;z-index:2147483647;display:none;filter:drop-shadow(0 1px 2px #0003);transition:transform 150ms ease-out,opacity 150ms ease-out;";
-  const agentArrow = createSvg(document, [
-    "svg",
-    {
-      width: "20",
-      height: "20",
-      viewBox: "0 0 24 24",
-      fill: "var(--recording-cursor-background,white)",
-      stroke: "var(--recording-cursor-primary,#2563eb)",
-      "stroke-width": "2",
-      "stroke-linecap": "round",
-      "stroke-linejoin": "round",
-    },
-    [
-      [
-        "path",
-        {
-          d: "M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z",
-        },
-      ],
-    ],
-  ]);
-  agentArrow.style.transform = "translate(-2px,-2px)";
-  agentCursor.appendChild(agentArrow);
+    "position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483647;";
+  const agentHandle = mountAgentCursor(agentCursor);
   document.documentElement.append(style, cursor, agentCursor);
   const cursors = [cursor, agentCursor];
   const raise = () => {
@@ -107,8 +83,11 @@ export function installRecordingCursor(
     cursor.style.transform = `translate(${humanPoint.x}px, ${humanPoint.y}px)`;
     cursor.style.display = "block";
   };
-  let agentActive = false;
-  let agentTimer: number | undefined;
+  let agentFrame: AgentCursorFrame | null = null;
+  const showAgent = (frame: AgentCursorFrame) => {
+    agentFrame = frame;
+    agentHandle.update(frame);
+  };
   const setController = (
     next: typeof controller,
     point?: { readonly x: number; readonly y: number },
@@ -117,13 +96,8 @@ export function installRecordingCursor(
     controller = next;
     if (next === "agent") cursor.style.display = "none";
     if (next === "human") drawHuman();
-    if (!agentActive) agentCursor.style.opacity = next === "human" ? "0.18" : "0.35";
-  };
-  const setTheme = (
-    theme: Pick<DesktopPreviewAnnotationTheme, "primary" | "background"> | null,
-  ) => {
-    agentCursor.style.setProperty("--recording-cursor-primary", theme?.primary ?? "#2563eb");
-    agentCursor.style.setProperty("--recording-cursor-background", theme?.background ?? "white");
+    if (agentFrame && agentFrame.presence !== "hidden")
+      showAgent({ ...agentFrame, presence: next === "human" ? "human" : "agent" });
   };
   let lastKeyLabel: string | null = null;
   let pointerHeld = false;
@@ -170,17 +144,21 @@ export function installRecordingCursor(
   };
   const move = (
     point: { readonly x: number; readonly y: number },
-    phase: "move" | "click" = "move",
+    phase: "move" | "click" | "release" = "move",
   ) => {
-    agentCursor.style.transform = `translate(${point.x}px, ${point.y}px)`;
-    agentCursor.style.display = "block";
-    agentCursor.style.opacity = "1";
-    agentActive = true;
-    window.clearTimeout(agentTimer);
-    agentTimer = window.setTimeout(() => {
-      agentActive = false;
-      agentCursor.style.opacity = controller === "human" ? "0.18" : "0.35";
-    }, 700);
+    if (phase === "release") {
+      if (agentFrame) showAgent({ ...agentFrame, presence: "hidden" });
+      return;
+    }
+    showAgent({
+      ...point,
+      scale: 1,
+      offsetX: 0,
+      offsetY: 0,
+      sequence: (agentFrame?.sequence ?? 0) + 1,
+      phase,
+      presence: controller === "human" ? "human" : "agent",
+    });
     pointer(point, phase);
   };
   const moveHuman = (point: { readonly x: number; readonly y: number }) => {
@@ -239,7 +217,6 @@ export function installRecordingCursor(
     press,
     keyPress,
     setController,
-    setTheme,
     dispose: () => {
       window.removeEventListener("pointermove", pointerMove, true);
       window.removeEventListener("pointerdown", pointerDown, true);
@@ -253,7 +230,7 @@ export function installRecordingCursor(
       document.removeEventListener("toggle", toggle, true);
       document.removeEventListener("fullscreenchange", raise);
       cancelPendingPointer();
-      window.clearTimeout(agentTimer);
+      agentHandle.dispose();
       cursor.remove();
       agentCursor.remove();
       style.remove();
