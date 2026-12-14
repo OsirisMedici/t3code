@@ -10,7 +10,6 @@ import {
   uploadPreviewStreamFiles,
   type PreviewStreamInput,
   type PreviewStreamMouseButton,
-  type PreviewStreamPointer,
   type PreviewStreamSelectMenu,
   type PreviewStreamViewport,
   previewStreamHostSetupMessage,
@@ -497,6 +496,9 @@ export function ServerBrowserSurface(props: {
       if (previous?.width === size.width && previous.height === size.height) return;
       sizeRef.current = size;
       if (followSize) clientRef.current?.send({ type: "resize", ...size });
+      setAgentCursor((current) =>
+        followAgentCursor(current, canvasRef.current, viewportRef.current),
+      );
       // Updating the cap restarts the screencast; wait until resizing settles.
       if (capTimer !== null) clearTimeout(capTimer);
       capTimer = setTimeout(updateCap, previous === null ? 0 : RESIZE_THROTTLE_MS * 2);
@@ -562,7 +564,16 @@ export function ServerBrowserSurface(props: {
           else inputRef.current?.blur();
         },
         onPointer: (pointer) => {
-          const placed = placeAgentCursor(pointer, canvasRef.current, viewportRef.current);
+          const { phase } = pointer;
+          if (phase === "release") {
+            setAgentCursor((current) => current && { ...current, released: true });
+            return;
+          }
+          const placed = placeAgentCursor(
+            { ...pointer, phase },
+            canvasRef.current,
+            viewportRef.current,
+          );
           if (placed) setAgentCursor(placed);
         },
         onClipboard: (text) => void copyPageText(text),
@@ -573,6 +584,7 @@ export function ServerBrowserSurface(props: {
         onViewport: (viewport) => {
           viewportRef.current = viewport;
           viewportChanged(viewport);
+          setAgentCursor((current) => followAgentCursor(current, canvasRef.current, viewport));
         },
         onControl: (next) => {
           const previous = controlRef.current;
@@ -1007,10 +1019,22 @@ export function ServerBrowserSurface(props: {
           onMouseDown={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}
         />
-        {!pdfUrl && agentCursor && control?.controller !== "you" ? (
+        {!pdfUrl && agentCursor ? (
           <AgentCursorMark
-            {...agentCursor}
-            controller={control?.controller === "agent" ? "agent" : "none"}
+            x={agentCursor.x}
+            y={agentCursor.y}
+            sequence={agentCursor.sequence}
+            phase={agentCursor.phase}
+            scale={agentCursor.scale}
+            offsetX={agentCursor.offsetX}
+            offsetY={agentCursor.offsetY}
+            presence={
+              agentCursor.released || control?.controller === "unclaimed"
+                ? "hidden"
+                : control?.controller === "agent"
+                  ? "agent"
+                  : "human"
+            }
           />
         ) : null}
         {/* Pin top-left to avoid focus scrolling; 16px prevents iOS focus zoom. */}
@@ -1276,14 +1300,35 @@ function selectMenuAnchor(
 }
 
 interface AgentCursorPlacement {
-  readonly phase: PreviewStreamPointer["phase"];
+  readonly phase: "move" | "click";
   readonly sequence: number;
-  readonly left: number;
-  readonly top: number;
+  readonly x: number;
+  readonly y: number;
+  readonly scale: number;
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly released: boolean;
 }
 
+/** Keeps a parked cursor on its spot when the frame is resized or letterboxed anew. */
+function followAgentCursor(
+  current: AgentCursorPlacement | null,
+  canvas: HTMLCanvasElement | null,
+  viewport: PreviewStreamViewport | null,
+): AgentCursorPlacement | null {
+  if (!current) return null;
+  const placed = placeAgentCursor(current, canvas, viewport);
+  return placed ? { ...placed, released: current.released } : current;
+}
+
+/** Page CSS px map onto the letterboxed frame the canvas shows. */
 function placeAgentCursor(
-  pointer: PreviewStreamPointer,
+  pointer: {
+    readonly phase: "move" | "click";
+    readonly x: number;
+    readonly y: number;
+    readonly sequence: number;
+  },
   canvas: HTMLCanvasElement | null,
   viewport: PreviewStreamViewport | null,
 ): AgentCursorPlacement | null {
@@ -1295,7 +1340,11 @@ function placeAgentCursor(
   return {
     phase: pointer.phase,
     sequence: pointer.sequence,
-    left: (box.width - width) / 2 + (pointer.x * width) / viewport.width,
-    top: (box.height - height) / 2 + (pointer.y * height) / viewport.height,
+    x: pointer.x,
+    y: pointer.y,
+    scale: width / viewport.width,
+    offsetX: (box.width - width) / 2,
+    offsetY: (box.height - height) / 2,
+    released: false,
   };
 }
