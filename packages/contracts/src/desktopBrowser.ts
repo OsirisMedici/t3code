@@ -2,6 +2,13 @@ import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 
+export const AgentCursorTarget = Schema.Struct({
+  tool: Schema.Literals(["point", "type", "select", "drag"]),
+  width: Schema.Finite,
+  height: Schema.Finite,
+});
+export type AgentCursorTarget = typeof AgentCursorTarget.Type;
+
 const TabKey = {
   threadId: TrimmedNonEmptyString,
   tabId: TrimmedNonEmptyString,
@@ -36,6 +43,7 @@ export const DesktopBrowserCommand = Schema.Union([
     ...TabKey,
     /** `release` hides the cursor when the agent's turn ends. */
     phase: Schema.Literals(["move", "click", "release"]),
+    target: Schema.optional(AgentCursorTarget),
     x: Schema.Finite,
     y: Schema.Finite,
   }),

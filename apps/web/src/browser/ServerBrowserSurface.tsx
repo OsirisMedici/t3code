@@ -1,3 +1,5 @@
+import { recordingCursorColor } from "@t3tools/shared/agentCursorDom";
+import type { AgentCursorTarget } from "@t3tools/contracts";
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
@@ -587,6 +589,7 @@ export function ServerBrowserSurface(props: {
           setAgentCursor((current) => followAgentCursor(current, canvasRef.current, viewport));
         },
         onControl: (next) => {
+          if (next.canOperate && !controlRef.current?.canOperate) syncInk();
           const previous = controlRef.current;
           controlRef.current = next;
           setControl(next);
@@ -623,6 +626,7 @@ export function ServerBrowserSurface(props: {
         },
         onConnectedChange: (connected) => {
           connectedRef.current = connected;
+          lastInk = "";
           if (connected) {
             syncNoFrameTimer(getDocumentHidden());
             return;
@@ -650,8 +654,24 @@ export function ServerBrowserSurface(props: {
         },
       },
     );
+    let lastInk = "";
+    const syncInk = () => {
+      const ink = getComputedStyle(document.documentElement).getPropertyValue("--primary");
+      if (ink === lastInk) return;
+      if (client.send({ type: "cursorColor", color: recordingCursorColor(document) }))
+        lastInk = ink;
+    };
+    const observeTheme = new MutationObserver(() => {
+      if (controlRef.current?.canOperate) syncInk();
+    });
+    observeTheme.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "style", "data-theme"],
+    });
+    observeTheme.observe(document.head, { childList: true, subtree: true, characterData: true });
     clientRef.current = client;
     return () => {
+      observeTheme.disconnect();
       painter.stop();
       connectedRef.current = false;
       syncNoFrameTimer(true);
@@ -1025,6 +1045,7 @@ export function ServerBrowserSurface(props: {
             y={agentCursor.y}
             sequence={agentCursor.sequence}
             phase={agentCursor.phase}
+            target={agentCursor.target}
             scale={agentCursor.scale}
             offsetX={agentCursor.offsetX}
             offsetY={agentCursor.offsetY}
@@ -1301,6 +1322,7 @@ function selectMenuAnchor(
 
 interface AgentCursorPlacement {
   readonly phase: "move" | "click";
+  readonly target?: AgentCursorTarget | undefined;
   readonly sequence: number;
   readonly x: number;
   readonly y: number;
@@ -1325,6 +1347,7 @@ function followAgentCursor(
 function placeAgentCursor(
   pointer: {
     readonly phase: "move" | "click";
+    readonly target?: AgentCursorTarget | undefined;
     readonly x: number;
     readonly y: number;
     readonly sequence: number;
@@ -1339,6 +1362,7 @@ function placeAgentCursor(
   const height = canvas.height * fit;
   return {
     phase: pointer.phase,
+    target: pointer.target,
     sequence: pointer.sequence,
     x: pointer.x,
     y: pointer.y,

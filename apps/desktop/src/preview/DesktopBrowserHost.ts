@@ -1,3 +1,4 @@
+import type { AgentCursorTarget } from "@t3tools/contracts";
 // oxlint-disable effecttsgo/node-builtin-import -- Names download files on the shared disk.
 /** The manager owns the single debugger attachment; the relay shares it. */
 import {
@@ -235,6 +236,7 @@ export class DesktopBrowserHost extends Context.Service<
     readonly pointers: Stream.Stream<{
       readonly key: DesktopBrowserTabKey;
       readonly phase: "move" | "click" | "release";
+      readonly target?: AgentCursorTarget | undefined;
       readonly x: number;
       readonly y: number;
     }>;
@@ -255,6 +257,7 @@ export const make = Effect.gen(function* () {
   const pointers = yield* PubSub.sliding<{
     readonly key: DesktopBrowserTabKey;
     readonly phase: "move" | "click" | "release";
+    readonly target?: AgentCursorTarget | undefined;
     readonly x: number;
     readonly y: number;
   }>(16);
@@ -1040,8 +1043,8 @@ export const make = Effect.gen(function* () {
       const tab = tabs.get(keyOf(command.value));
       if (!tab) return;
       if (command.value.type === "pointer") {
-        const { threadId, tabId, phase, x, y } = command.value;
-        runFork(PubSub.publish(pointers, { key: { threadId, tabId }, phase, x, y }));
+        const { threadId, tabId, phase, x, y, target } = command.value;
+        runFork(PubSub.publish(pointers, { key: { threadId, tabId }, phase, x, y, target }));
         return;
       }
       if (command.value.type === "release") {

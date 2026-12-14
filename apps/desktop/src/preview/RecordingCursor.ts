@@ -57,6 +57,8 @@ export function installRecordingCursor(
   agentCursor.style.cssText =
     POPOVER_RESET +
     "position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483647;";
+  const setAccent = (primary: string) => agentCursor.style.setProperty("--primary", primary);
+  setAccent("oklch(0.488 0.217 264)");
   const agentHandle = mountAgentCursor(agentCursor);
   document.documentElement.append(style, cursor, agentCursor);
   const cursors = [cursor, agentCursor];
@@ -145,7 +147,7 @@ export function installRecordingCursor(
     }
   };
   const move = (
-    point: { readonly x: number; readonly y: number },
+    point: Pick<AgentCursorFrame, "x" | "y" | "target">,
     phase: "move" | "click" | "release" = "move",
   ) => {
     if (phase === "release") {
@@ -225,6 +227,7 @@ export function installRecordingCursor(
     press,
     keyPress,
     setController,
+    setAccent,
     dispose: () => {
       window.removeEventListener("pointermove", pointerMove, true);
       window.removeEventListener("pointerdown", pointerDown, true);

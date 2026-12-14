@@ -1,3 +1,4 @@
+import type { AgentCursorTarget } from "@t3tools/contracts";
 // oxlint-disable effecttsgo/node-builtin-import -- Bridges Playwright's WebSocket transport to the desktop's fds.
 /** Playwright needs a CDP WebSocket; the secret loopback endpoint relays desktop debugger frames over bootstrap fds. */
 import * as NodeStream from "@effect/platform-node/NodeStream";
@@ -56,6 +57,7 @@ export class DesktopBrowserChannel extends Context.Service<
       key: DesktopTabKey,
       pointer: {
         readonly phase: "move" | "click" | "release";
+        readonly target?: AgentCursorTarget | undefined;
         readonly x: number;
         readonly y: number;
       },

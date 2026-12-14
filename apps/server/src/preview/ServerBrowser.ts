@@ -1,3 +1,4 @@
+import type { AgentCursorTarget } from "@t3tools/contracts";
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
@@ -56,7 +57,7 @@ import {
   truncatePreviewTitle,
 } from "@t3tools/contracts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
-import { agentCursorGlide, agentCursorLeadMs } from "@t3tools/shared/agentCursor";
+import { agentCursorGlide } from "@t3tools/shared/agentCursor";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
@@ -372,6 +373,7 @@ export type ServerBrowserViewerOutput =
   | {
       readonly _tag: "pointer";
       readonly phase: "move" | "click" | "release";
+      readonly target?: AgentCursorTarget | undefined;
       readonly x: number;
       readonly y: number;
       readonly sequence: number;
@@ -454,6 +456,7 @@ export class ServerBrowser extends Context.Service<
 >()("t3/preview/ServerBrowser") {}
 
 interface ViewerState {
+  cursorColor?: string;
   readonly id: string;
   readonly canOperate: boolean;
   readonly pressedKeys: Map<string, { key: string; code: string }>;
@@ -477,7 +480,15 @@ interface ViewerState {
 
 interface EncoderWindow {
   __t3Recorder: {
-    cursor(x: number, y: number, click: boolean, ms: number, tilt: number): void;
+    cursor(
+      x: number,
+      y: number,
+      click: boolean,
+      ms: number,
+      tilt: number,
+      target?: AgentCursorTarget,
+      color?: string,
+    ): void;
     frame(data: string, width: number): Promise<boolean>;
     stop(): Promise<{ mimeType: string | null; count: number; bytes: number }>;
     chunk(index: number): Promise<string>;
@@ -539,7 +550,7 @@ interface ServerTab {
   readonly control: SessionControl;
   agentOperating: boolean;
   /** Where the agent cursor last went; cleared when the agent's turn ends and it hides. */
-  agentCursor: { readonly x: number; readonly y: number } | null;
+  agentCursor: ServerBrowserPage.CursorPoint | null;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
 
@@ -2924,15 +2935,19 @@ const make = Effect.gen(function* () {
   const pushPointer = (
     tab: ServerTab,
     phase: "move" | "click" | "release",
-    { x, y }: { readonly x: number; readonly y: number },
+    { x, y, target }: ServerBrowserPage.CursorPoint,
   ) => {
     const sequence = ++pointerSequence;
     for (const viewer of tab.viewers) {
-      if (!viewer.paused) viewer.push({ _tag: "pointer", phase, x, y, sequence });
+      if (!viewer.paused)
+        viewer.push({ _tag: "pointer", phase, x, y, sequence, ...(target && { target }) });
     }
     if (tab.desktop)
       runFork(
-        desktopChannel.pointer({ threadId: tab.threadId, tabId: tab.tabId }, { phase, x, y }),
+        desktopChannel.pointer(
+          { threadId: tab.threadId, tabId: tab.tabId },
+          { phase, x, y, ...(target && { target }) },
+        ),
       );
   };
   const pointerFor =
@@ -2941,34 +2956,34 @@ const make = Effect.gen(function* () {
       const encoder = tab.recording?.encoder;
       const from = tab.agentCursor;
       tab.agentCursor = point;
-      const hasActiveViewer = [...tab.viewers].some((viewer) => !viewer.paused);
-      if (!hasActiveViewer && !encoder && !tab.desktop) return;
+      // A click already carries the destination. Never put visual pacing on the action path.
+      const click = phase === "click";
+      pushPointer(tab, click ? "click" : "move", point);
+      if (!encoder) return;
       const glide = agentCursorGlide(from, point);
-      const show = (next: "move" | "click") => {
-        pushPointer(tab, next, point);
-        return encoder
-          ?.evaluate(
-            ([px, py, click, ms, tilt]) =>
-              (globalThis as unknown as EncoderWindow).__t3Recorder?.cursor(
-                px,
-                py,
-                click,
-                ms,
-                tilt,
-              ),
-            [point.x, point.y, next === "click", glide.durationMs, glide.tiltDeg] as const,
-          )
-          .catch(constVoid);
-      };
-      const started = show("move");
-      if (phase === "aim") return;
-      // The move goes out first; the action waits only for the eased glide's lead, not its end.
-      // A recording's glide starts when the encoder page runs the call, so wait for that too,
-      // capped at the lead in case a closing encoder never answers.
-      const leadMs = agentCursorLeadMs(from, point);
-      if (encoder) await Promise.race([started, sleepUntil(Date.now() + leadMs)]);
-      await sleepUntil(Date.now() + leadMs);
-      if (phase === "click") void show("click");
+      void encoder
+        .evaluate(
+          ([px, py, pressed, ms, tilt, target, color]) =>
+            (globalThis as unknown as EncoderWindow).__t3Recorder?.cursor(
+              px,
+              py,
+              pressed,
+              ms,
+              tilt,
+              target,
+              color,
+            ),
+          [
+            point.x,
+            point.y,
+            click,
+            glide.durationMs,
+            glide.tiltDeg,
+            point.target,
+            Array.from(tab.viewers).find((v) => !v.paused && v.cursorColor)?.cursorColor,
+          ] as const,
+        )
+        .catch(constVoid);
     };
   const releaseAgentCursors = (threadId: string) => {
     for (const tab of tabs.values()) {
@@ -4672,6 +4687,11 @@ const make = Effect.gen(function* () {
           const message = asRecord(raw);
           if (!message) return;
           try {
+            if (message.type === "cursorColor") {
+              if (typeof message.color === "string" && /^#[0-9a-f]{6}$/i.test(message.color))
+                viewer.cursorColor = message.color;
+              return;
+            }
             if (message.type === "takeControl") {
               const taking = tab.control.take(viewer.id);
               broadcastControl(tab);
