@@ -649,6 +649,7 @@ export const DesktopPreviewTabIdSchema = Schema.String.check(Schema.isTrimmed())
 );
 
 export interface DesktopPreviewPointerEvent {
+  target?: import("./desktopBrowser.ts").AgentCursorTarget | undefined;
   tabId: string;
   /** `release` hides the cursor when the agent's turn ends. */
   phase: "move" | "click" | "release";

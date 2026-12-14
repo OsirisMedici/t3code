@@ -1,12 +1,14 @@
+import type { AgentCursorTarget } from "@t3tools/contracts";
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- runs in plain DOM pages (guest pages, the mobile WebView) outside any Effect runtime.
 import {
   AGENT_CURSOR_EASE_X,
   AGENT_CURSOR_EASE_Y,
   AGENT_CURSOR_FILL,
-  AGENT_CURSOR_HALO_OFFSET_PX,
+  AGENT_CURSOR_ICONS,
+  AGENT_CURSOR_IDLE_MS,
+  AGENT_CURSOR_REVEAL_SHARE,
   AGENT_CURSOR_HALO_PX,
   AGENT_CURSOR_HALO_STOPS,
-  AGENT_CURSOR_PATH,
   AGENT_CURSOR_PRESS_DOWN_MS,
   AGENT_CURSOR_PRESS_AT_SHARE,
   AGENT_CURSOR_PRESS_SCALE,
@@ -16,13 +18,12 @@ import {
   AGENT_CURSOR_SIZE_PX,
   AGENT_CURSOR_STROKE,
   AGENT_CURSOR_TILT_IN_SHARE,
-  AGENT_CURSOR_TIP,
   agentCursorGlide,
   type AgentCursorGlide,
 } from "./agentCursor.ts";
 
-const TIP_PX = (AGENT_CURSOR_TIP / 24) * AGENT_CURSOR_SIZE_PX;
-const HALO_LEFT_PX = AGENT_CURSOR_HALO_OFFSET_PX - AGENT_CURSOR_HALO_PX / 2;
+const INK = `var(--primary,${AGENT_CURSOR_FILL})`;
+const HALO_LEFT_PX = -AGENT_CURSOR_HALO_PX / 2;
 const RING_PX = AGENT_CURSOR_RING_PX;
 const cssBezier = (points: readonly number[]) => `cubic-bezier(${points.join(",")})`;
 
@@ -39,6 +40,7 @@ export interface AgentCursorFrame {
   /** A new sequence is a new agent event; the same one only follows scroll, zoom or resize. */
   readonly sequence: number;
   readonly phase: "move" | "click";
+  readonly target?: AgentCursorTarget | undefined;
   readonly presence: AgentCursorPresence;
 }
 
@@ -76,16 +78,16 @@ export const mountAgentCursor = (host: HTMLElement): AgentCursorHandle => {
   const xLayer = part("width:0;height:0;");
   const yLayer = part("width:0;height:0;");
   const halo = part(
-    `left:${HALO_LEFT_PX}px;top:${HALO_LEFT_PX}px;width:${AGENT_CURSOR_HALO_PX}px;height:${AGENT_CURSOR_HALO_PX}px;border-radius:50%;background:radial-gradient(closest-side,${AGENT_CURSOR_HALO_STOPS.map(([at, alpha]) => `rgba(30,35,45,${alpha}) ${at * 100}%`).join(",")});`,
+    `left:${HALO_LEFT_PX}px;top:${HALO_LEFT_PX}px;width:${AGENT_CURSOR_HALO_PX}px;height:${AGENT_CURSOR_HALO_PX}px;border-radius:50%;background:radial-gradient(closest-side,${AGENT_CURSOR_HALO_STOPS.map(([at, alpha]) => `color-mix(in srgb,${INK} ${alpha * 100}%, transparent) ${at * 100}%`).join(",")});`,
   );
   const ring = part(
-    `left:${-RING_PX / 2}px;top:${-RING_PX / 2}px;width:${RING_PX}px;height:${RING_PX}px;box-sizing:border-box;border-radius:50%;border:2px solid rgba(107,114,128,.55);opacity:0;`,
+    `left:${-RING_PX / 2}px;top:${-RING_PX / 2}px;width:${RING_PX}px;height:${RING_PX}px;box-sizing:border-box;border-radius:50%;border:2px solid color-mix(in srgb,${INK} 72%, transparent);opacity:0;`,
   );
   const tilt = part(
-    `left:${-TIP_PX}px;top:${-TIP_PX}px;width:${AGENT_CURSOR_SIZE_PX}px;height:${AGENT_CURSOR_SIZE_PX}px;transform-origin:${TIP_PX}px ${TIP_PX}px;`,
+    `width:${AGENT_CURSOR_SIZE_PX}px;height:${AGENT_CURSOR_SIZE_PX}px;transform-origin:0 0;`,
   );
   const press = part(
-    `width:${AGENT_CURSOR_SIZE_PX}px;height:${AGENT_CURSOR_SIZE_PX}px;transform-origin:${TIP_PX}px ${TIP_PX}px;filter:drop-shadow(0 1px 1.5px rgba(0,0,0,.28));`,
+    `width:${AGENT_CURSOR_SIZE_PX}px;height:${AGENT_CURSOR_SIZE_PX}px;transform-origin:0 0;filter:drop-shadow(0 1.5px 1.8px rgba(0,0,0,.25));`,
   );
   const svgNs = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(svgNs, "svg");
@@ -98,20 +100,46 @@ export const mountAgentCursor = (host: HTMLElement): AgentCursorHandle => {
     svg.setAttribute(name, value);
   const path = document.createElementNS(svgNs, "path");
   for (const [name, value] of [
-    ["d", AGENT_CURSOR_PATH],
-    ["fill", AGENT_CURSOR_FILL],
+    ["fill", INK],
     ["stroke", AGENT_CURSOR_STROKE],
-    ["stroke-width", "1.9"],
+    ["stroke-width", "2.35"],
     ["stroke-linejoin", "round"],
     ["paint-order", "stroke"],
   ] as const)
     path.setAttribute(name, value);
-  svg.append(path);
+  const fold = document.createElementNS(svgNs, "path");
+
+  fold.setAttribute("fill", `color-mix(in srgb,${INK} 55%,white)`);
+  svg.append(path, fold);
   press.append(svg);
   tilt.append(press);
   yLayer.append(halo, ring, tilt);
   xLayer.append(yLayer);
-  root.append(xLayer);
+  const highlight = part(
+    `box-sizing:border-box;border:1.5px solid ${INK};box-shadow:0 0 0 4px color-mix(in srgb,${INK} 16%,transparent);border-radius:9px;opacity:0;`,
+  );
+  const waiting = part(
+    `top:-31px;left:10px;width:38px;height:21px;border:1px solid white;border-radius:12px 12px 12px 4px;background:${INK};box-shadow:0 2px 7px #0002;opacity:0;transition:opacity 170ms ease-out;`,
+  );
+  for (let i = 0; i < 3; i++)
+    waiting.append(
+      part(`left:${8 + i * 9}px;top:8px;width:4px;height:4px;border-radius:50%;background:white;`),
+    );
+  yLayer.append(waiting);
+  root.append(highlight, xLayer);
+  const shape = (name: keyof typeof AGENT_CURSOR_ICONS) => {
+    const icon = AGENT_CURSOR_ICONS[name];
+    path.setAttribute("d", icon.path);
+    fold.setAttribute("d", icon.fold);
+    svg.style.transform = `translate(${(-icon.tipX * AGENT_CURSOR_SIZE_PX) / 24}px,${(-icon.tipY * AGENT_CURSOR_SIZE_PX) / 24}px)`;
+  };
+  const locate = (frame: AgentCursorFrame) => {
+    const t = frame.target;
+    if (!t) return;
+    highlight.style.width = `${t.width * frame.scale}px`;
+    highlight.style.height = `${t.height * frame.scale}px`;
+    highlight.style.transform = `translate(${(frame.x - t.width / 2) * frame.scale}px,${(frame.y - t.height / 2) * frame.scale}px)`;
+  };
   host.append(root);
 
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -127,8 +155,17 @@ export const mountAgentCursor = (host: HTMLElement): AgentCursorHandle => {
     view?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
   let last: AgentCursorFrame | null = null;
   let pressableAt = 0;
+  let pendingPress: ReturnType<typeof setTimeout> | undefined;
   let settle: ReturnType<typeof setTimeout> | undefined;
 
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  let arrival: ReturnType<typeof setTimeout> | undefined;
+  const cancel = (timer: ReturnType<typeof setTimeout> | undefined) => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timers.delete(timer);
+    }
+  };
   const place = (frame: AgentCursorFrame, durationMs: number) => {
     xLayer.style.transition = durationMs
       ? `transform ${durationMs}ms ${cssBezier(AGENT_CURSOR_EASE_X)}`
@@ -141,10 +178,7 @@ export const mountAgentCursor = (host: HTMLElement): AgentCursorHandle => {
   };
   const lean = (glide: AgentCursorGlide) => {
     // A retarget leans from wherever the arrow is; the last glide's settle must not undo it.
-    if (settle !== undefined) {
-      clearTimeout(settle);
-      timers.delete(settle);
-    }
+    cancel(settle);
     const leanMs = glide.durationMs * AGENT_CURSOR_TILT_IN_SHARE;
     tilt.style.transition = `transform ${leanMs}ms cubic-bezier(.2,.7,.3,1)`;
     tilt.style.transform = `rotate(${glide.tiltDeg}deg)`;
@@ -153,8 +187,9 @@ export const mountAgentCursor = (host: HTMLElement): AgentCursorHandle => {
       tilt.style.transform = "rotate(0deg)";
     });
   };
-  const click = (delayMs: number) =>
-    later(delayMs, () => {
+  const click = (delayMs: number) => {
+    pendingPress = later(delayMs, () => {
+      pendingPress = undefined;
       press.style.transition = `transform ${AGENT_CURSOR_PRESS_DOWN_MS}ms ease-out`;
       press.style.transform = `scale(${AGENT_CURSOR_PRESS_SCALE})`;
       later(AGENT_CURSOR_PRESS_DOWN_MS, () => {
@@ -170,6 +205,7 @@ export const mountAgentCursor = (host: HTMLElement): AgentCursorHandle => {
         { duration: AGENT_CURSOR_RING_MS, easing: "cubic-bezier(.2,.7,.3,1)" },
       );
     });
+  };
 
   return {
     update: (frame) => {
@@ -177,24 +213,75 @@ export const mountAgentCursor = (host: HTMLElement): AgentCursorHandle => {
       root.style.opacity = PRESENCE_OPACITY[frame.presence];
       const previous = last;
       last = frame;
-      if (previous && previous.sequence === frame.sequence) {
+      if (frame.presence !== "agent") {
+        ring.getAnimations?.().forEach((a) => a.cancel());
+        press.style.transform = "scale(1)";
+      }
+      const fresh = previous?.sequence !== frame.sequence;
+      const reduce = reducedMotion();
+      const glide =
+        !fresh || reduce || !previous || previous.presence === "hidden"
+          ? { durationMs: 0, tiltDeg: 0 }
+          : agentCursorGlide(previous, frame);
+      waiting.style.transition = reduce ? "none" : "opacity 170ms ease-out";
+      root.style.transition = reduce ? "none" : "opacity 220ms ease-out";
+      if (fresh || previous?.presence !== frame.presence) {
+        cancel(idle);
+        cancel(arrival);
+        waiting.style.opacity = "0";
+        highlight.getAnimations?.().forEach((a) => a.cancel());
+        shape("arrow");
+        if (frame.presence === "agent") {
+          const target = frame.target;
+          if (fresh && target && target.width > 0 && target.height > 0) {
+            const delay = glide.durationMs * AGENT_CURSOR_REVEAL_SHARE;
+            const reveal = () => {
+              shape(target.tool);
+              if (!reduce && target.width <= 720 && target.height <= 220)
+                highlight.animate?.(
+                  [{ opacity: 0 }, { opacity: 0.85, offset: 0.18 }, { opacity: 0 }],
+                  { duration: 720, easing: "ease-out" },
+                );
+            };
+            if (delay > 0) arrival = later(delay, reveal);
+            else reveal();
+          }
+          // A single idle cue while the agent retains control. No looping animation.
+          idle = later(AGENT_CURSOR_IDLE_MS, () => {
+            shape("arrow");
+            waiting.style.opacity = "1";
+          });
+        }
+      }
+      if (
+        fresh ||
+        previous?.scale !== frame.scale ||
+        previous?.x !== frame.x ||
+        previous?.y !== frame.y
+      )
+        locate(frame);
+      // A fast batch may reach the next target before the previous press is due.
+      if (
+        pendingPress !== undefined &&
+        (frame.sequence !== previous?.sequence || frame.presence !== "agent")
+      ) {
+        cancel(pendingPress);
+        pendingPress = undefined;
+      }
+      if (previous && !fresh) {
         // Scroll, zoom and resize follow at once; only a new agent event glides.
         if (previous.x !== frame.x || previous.y !== frame.y || previous.scale !== frame.scale)
           place(frame, 0);
         return;
       }
-      const reduce = reducedMotion();
-      const glide =
-        reduce || !previous || previous.presence === "hidden"
-          ? { durationMs: 0, tiltDeg: 0 }
-          : agentCursorGlide(previous, frame);
       const now = Date.now();
       if (glide.durationMs > 0 || !previous || previous.x !== frame.x || previous.y !== frame.y) {
         place(frame, glide.durationMs);
         pressableAt = now + glide.durationMs * AGENT_CURSOR_PRESS_AT_SHARE;
-        if (!reduce) lean(glide);
+        if (glide.durationMs > 0) lean(glide);
       }
-      if (frame.phase === "click" && !reduce) click(Math.max(0, pressableAt - now));
+      if (frame.phase === "click" && frame.presence === "agent" && !reduce)
+        click(Math.max(0, pressableAt - now));
     },
     dispose: () => {
       for (const timer of timers) clearTimeout(timer);
@@ -203,3 +290,22 @@ export const mountAgentCursor = (host: HTMLElement): AgentCursorHandle => {
     },
   };
 };
+
+/** Convert any resolved CSS color (including imported OKLCH themes) once for the canvas recorder. */
+export function recordingCursorColor(document: Document) {
+  const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  if (!ctx) return "#1b4ed8";
+  ctx.fillStyle = AGENT_CURSOR_FILL;
+  ctx.fillStyle =
+    document.defaultView
+      ?.getComputedStyle(document.documentElement)
+      .getPropertyValue("--primary")
+      .trim() || AGENT_CURSOR_FILL;
+  ctx.fillRect(0, 0, 1, 1);
+  return (
+    "#" +
+    Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3), (channel) =>
+      channel.toString(16).padStart(2, "0"),
+    ).join("")
+  );
+}

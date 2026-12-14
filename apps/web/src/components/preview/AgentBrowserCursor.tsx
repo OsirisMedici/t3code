@@ -25,6 +25,7 @@ export function AgentBrowserCursor(props: {
       y={event.y}
       sequence={event.sequence}
       phase={event.phase}
+      target={event.target}
       scale={zoomFactor * (content?.scale ?? 1)}
       offsetX={(content?.x ?? 0) - (content?.scrollLeft ?? 0)}
       offsetY={(content?.y ?? 0) - (content?.scrollTop ?? 0)}
@@ -34,7 +35,7 @@ export function AgentBrowserCursor(props: {
 }
 
 export function AgentCursorMark(props: AgentCursorFrame) {
-  const { x, y, scale, offsetX, offsetY, sequence, phase, presence } = props;
+  const { x, y, scale, offsetX, offsetY, sequence, phase, target, presence } = props;
   const hostRef = useRef<HTMLDivElement>(null);
   const cursorRef = useRef<AgentCursorHandle | null>(null);
 
@@ -50,8 +51,8 @@ export function AgentCursorMark(props: AgentCursorFrame) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands each pointer event and layout change to the cursor, which decides between gliding and following
   useLayoutEffect(() => {
-    cursorRef.current?.update({ x, y, scale, offsetX, offsetY, sequence, phase, presence });
-  }, [x, y, scale, offsetX, offsetY, sequence, phase, presence]);
+    cursorRef.current?.update({ x, y, scale, offsetX, offsetY, sequence, phase, target, presence });
+  }, [x, y, scale, offsetX, offsetY, sequence, phase, target, presence]);
 
   return (
     <div

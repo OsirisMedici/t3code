@@ -1,3 +1,4 @@
+import type { AgentCursorTarget } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.copyFile cannot request an exclusive copy.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
@@ -3790,6 +3791,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const emitAgentPointer = Effect.fn("PreviewManager.emitAgentPointer")(function* (pointer: {
     readonly key: { readonly threadId: string; readonly tabId: string };
     readonly phase: "move" | "click" | "release";
+    readonly target?: AgentCursorTarget | undefined;
     readonly x: number;
     readonly y: number;
   }) {
@@ -3802,6 +3804,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const event: DesktopPreviewPointerEvent = {
       tabId: tab.tabId,
       phase: pointer.phase,
+      target: pointer.target,
       x: pointer.x,
       y: pointer.y,
       sequence: ++pointerSequence,
