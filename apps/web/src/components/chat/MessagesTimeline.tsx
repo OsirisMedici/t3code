@@ -825,7 +825,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     () =>
       setReadAloudRevealer((id) => {
         const index = rows.findIndex(
-          (row) => row.kind === "message" && `${routeThreadKey}:${row.message.id}` === id,
+          (row) =>
+            (row.kind === "message" && `${routeThreadKey}:${row.message.id}` === id) ||
+            ((row.kind === "sent-message" || row.kind === "proposed-plan") &&
+              `${routeThreadKey}:${row.id}` === id),
         );
         if (index === -1) return false;
         void listRef.current?.scrollToIndex({
