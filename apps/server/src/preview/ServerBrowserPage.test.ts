@@ -652,6 +652,8 @@ describe("recording encoder cursor", () => {
     recorder.cursor(80, 0, false);
     expect(at(now, "cursor")).toBe(80);
     expect(at(now, "ring")).toBe(80);
+  });
+});
 
 describe("diff-only text snapshots, filtering, and WebMCP", () => {
   let browser: Browser;
