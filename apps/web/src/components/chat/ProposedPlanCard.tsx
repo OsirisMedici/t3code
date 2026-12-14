@@ -3,6 +3,7 @@ import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/p
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId, type ComponentProps } from "react";
 import { AssistantCitationSource } from "./AssistantCitationSource";
+import { ReadAloudButton } from "./ReadAloudButton";
 import { findRevealRef } from "./markdownFindContext";
 import {
   isAtomCommandInterrupted,
@@ -49,6 +50,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   cwd,
   workspaceRoot,
   findActive = false,
+  readAloudId,
   citationSource,
 }: {
   planMarkdown: string;
@@ -57,6 +59,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   cwd: string | undefined;
   workspaceRoot: string | undefined;
   findActive?: boolean;
+  readAloudId?: string | undefined;
   citationSource?: Omit<ComponentProps<typeof AssistantCitationSource>, "children">;
 }) {
   const gt = useGT();
@@ -198,27 +201,32 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
             {title}
           </h3>
         </div>
-        <Menu>
-          <MenuTrigger
-            render={<Button aria-label={gt`Plan actions`} size="icon-xs" variant="outline" />}
-          >
-            <EllipsisIcon aria-hidden="true" className="size-4" />
-          </MenuTrigger>
-          <MenuPopup align="end">
-            <MenuItem onClick={handleCopyPlan}>
-              {isCopied ? gt`Copied!` : gt`Copy to clipboard`}
-            </MenuItem>
-            <MenuItem onClick={handleDownload}>
-              <T>Download as markdown</T>
-            </MenuItem>
-            <MenuItem
-              onClick={openSaveDialog}
-              disabled={!canWriteFiles || !workspaceRoot || isSavingToWorkspace}
+        <div className="flex items-center gap-1">
+          {readAloudId && planMarkdown.trim() ? (
+            <ReadAloudButton id={readAloudId} text={planMarkdown} />
+          ) : null}
+          <Menu>
+            <MenuTrigger
+              render={<Button aria-label={gt`Plan actions`} size="icon-xs" variant="outline" />}
             >
-              <T>Save to workspace</T>
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
+              <EllipsisIcon aria-hidden="true" className="size-4" />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuItem onClick={handleCopyPlan}>
+                {isCopied ? gt`Copied!` : gt`Copy to clipboard`}
+              </MenuItem>
+              <MenuItem onClick={handleDownload}>
+                <T>Download as markdown</T>
+              </MenuItem>
+              <MenuItem
+                onClick={openSaveDialog}
+                disabled={!canWriteFiles || !workspaceRoot || isSavingToWorkspace}
+              >
+                <T>Save to workspace</T>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        </div>
       </div>
       <div className="mt-4">
         <div
