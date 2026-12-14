@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { sanitizePromptSuggestion, sanitizeThreadTitle } from "./textGenerationUtils.ts";
+import {
+  limitSectionEnd,
+  sanitizePromptSuggestion,
+  sanitizeThreadTitle,
+} from "./textGenerationUtils.ts";
 
 describe("sanitizeThreadTitle", () => {
   it.each([{ raw: '"Fix login redirect"', expected: "Fix login redirect" }])(
@@ -42,5 +46,14 @@ describe("sanitizePromptSuggestion", () => {
     expect(sanitizePromptSuggestion('{"suggestion": ""}')).toBe("");
     expect(sanitizePromptSuggestion("Delegated task: fix tests")).toBe("");
     expect(sanitizePromptSuggestion("a".repeat(201))).toBe("");
+  });
+});
+
+describe("limitSectionEnd", () => {
+  it("preserves the newest tail of a conversation and avoids splitting surrogate pairs", () => {
+    const oldest = "a".repeat(40);
+    const newest = "Assistant: PR #265 is already merged.";
+    const limited = limitSectionEnd(`${oldest}😀${newest}`, newest.length + 1);
+    expect(limited).toBe(`[earlier content truncated]\n\n${newest}`);
   });
 });

@@ -30,6 +30,15 @@ export function limitSection(value: string, maxChars: number): string {
   return `${truncated}\n\n[truncated]`;
 }
 
+export function limitSectionEnd(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  const start = value.length - maxChars;
+  // Half an emoji serializes to a lone surrogate escape, which provider JSON parsers reject.
+  const first = value.charCodeAt(start);
+  const truncated = value.slice(first >= 0xdc00 && first <= 0xdfff ? start + 1 : start);
+  return `[earlier content truncated]\n\n${truncated}`;
+}
+
 function sliceWholeGraphemes(value: string, maxUnits: number): string {
   let result = "";
   for (const { segment } of graphemeSegmenter().segment(value)) {
