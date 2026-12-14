@@ -1,4 +1,6 @@
+import { VoiceInputController } from "@t3tools/client-runtime/voice-input";
 import { expect, it, vi } from "vite-plus/test";
+import { stubGlobal } from "../../test/render";
 import { createBrowserPcmCapture } from "./browserPcmCapture";
 import { requestMicrophone } from "./requestMicrophone";
 
@@ -49,4 +51,102 @@ it("falls back to the system default when the saved microphone is gone, and repo
   microphone.mockRejectedValueOnce(denied);
   await expect(requestMicrophone("blue-yeti")).rejects.toBe(denied);
   expect(microphone).toHaveBeenCalledTimes(3);
+});
+
+it("unblocks and releases the voice session when aborted during a hung AudioContext.resume, and resumes suspended capture", async () => {
+  let resumeCount = 0;
+  let closeCount = 0;
+  let stateChangeListener: (() => void) | undefined;
+  let contextState: AudioContextState = "running";
+  let resumeCalls = 0;
+  using _audioContext = stubGlobal(
+    "AudioContext",
+    class {
+      get state() {
+        return contextState;
+      }
+      audioWorklet = { addModule: async () => {} };
+      createMediaStreamSource() {
+        return { connect() {} };
+      }
+      addEventListener(type: string, listener: () => void) {
+        if (type === "statechange") stateChangeListener = listener;
+      }
+      removeEventListener(type: string, listener: () => void) {
+        if (type === "statechange" && stateChangeListener === listener) {
+          stateChangeListener = undefined;
+        }
+      }
+      resume() {
+        resumeCalls += 1;
+        resumeCount += 1;
+        // First resume hangs forever (simulates macOS CoreAudio/Bluetooth stall).
+        if (resumeCount === 1) return new Promise<void>(() => {});
+        contextState = "running";
+        return Promise.resolve();
+      }
+      close() {
+        closeCount += 1;
+        return Promise.resolve();
+      }
+    },
+  );
+  using _worklet = stubGlobal(
+    "AudioWorkletNode",
+    class {
+      port = {
+        onmessage: null as ((event: { data: unknown }) => void) | null,
+        postMessage(message: string) {
+          if (message === "stop") this.onmessage?.({ data: "stopped" });
+        },
+        close() {},
+      };
+      connect() {}
+      disconnect() {}
+    },
+  );
+  const stopTrack = vi.fn();
+  using _mic = vi.spyOn(navigator.mediaDevices, "getUserMedia").mockResolvedValue({
+    getTracks: () => [{ stop: stopTrack, addEventListener() {} }],
+  } as unknown as MediaStream);
+
+  const capture = createBrowserPcmCapture(
+    {
+      getMicrophoneId: async () => "",
+      onLevel: vi.fn(),
+      onError: vi.fn(),
+    },
+    async () => ({ locale: "en", transcribe: async () => "ok" }),
+  );
+  const controller = new VoiceInputController({
+    recorder: capture.recorder,
+    getTranscriber: () => capture.transcriber,
+    requestPermission: async () => ({ granted: true, canAskAgain: true }),
+    configureRecording: async () => {},
+    releaseRecording: async () => capture.cancelRecording(),
+    deleteRecording: capture.deleteRecording,
+    readDraft: () => ({ ownerKey: "draft", text: "", selection: { start: 0, end: 0 } }),
+    commitDraft: vi.fn(),
+    onStateChange() {},
+  });
+  using _controller = { [Symbol.dispose]: () => controller.dispose() };
+
+  const firstStart = controller.start();
+  await vi.waitFor(() => expect(resumeCalls).toBe(1));
+  controller.cancel();
+  await firstStart;
+  expect(closeCount).toBeGreaterThanOrEqual(1);
+  expect(stopTrack).toHaveBeenCalled();
+
+  // Subsequent start must not deadlock waiting on the cancelled session.
+  await controller.start();
+  expect(controller.currentState.phase).toBe("recording");
+
+  // AudioContext suspending mid-recording should automatically trigger resume().
+  const resumesBeforeSuspend = resumeCalls;
+  contextState = "suspended";
+  stateChangeListener?.();
+  expect(resumeCalls).toBe(resumesBeforeSuspend + 1);
+
+  controller.cancel();
 });

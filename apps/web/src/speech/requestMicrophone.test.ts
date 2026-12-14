@@ -35,3 +35,20 @@ it.each(["NotFoundError"])("reopens the Linux desktop microphone once after %s",
   expect(getUserMedia.mock.calls).toEqual([[{ audio: true }], [{ audio: true }]]);
   expect(restartAudioService).toHaveBeenCalledOnce();
 });
+
+it.each(["NotReadableError", "AbortError"])(
+  "falls back to the system default microphone when a saved device fails with %s",
+  async (name) => {
+    const stream = {} as MediaStream;
+    const getUserMedia = vi
+      .fn()
+      .mockRejectedValueOnce(new DOMException("Busy", name))
+      .mockResolvedValueOnce(stream);
+    using _env = setup({ getUserMedia, platform: "darwin" });
+    expect(await requestMicrophone("bluetooth-earbuds")).toBe(stream);
+    expect(getUserMedia.mock.calls).toEqual([
+      [{ audio: { deviceId: { exact: "bluetooth-earbuds" } } }],
+      [{ audio: true }],
+    ]);
+  },
+);

@@ -785,6 +785,7 @@ export function resolveAssistantMessageCopyState({
 
 function deriveTerminalAssistantMessageIds(timelineEntries: ReadonlyArray<TimelineEntry>) {
   const lastAssistantMessageIdByResponseKey = new Map<string, string>();
+  const lastAsyncAssistantMessageIdByResponseKey = new Map<string, string>();
   let nullTurnResponseIndex = 0;
 
   for (const timelineEntry of timelineEntries) {
@@ -796,21 +797,30 @@ function deriveTerminalAssistantMessageIds(timelineEntries: ReadonlyArray<Timeli
       nullTurnResponseIndex += 1;
       continue;
     }
-    if (
-      message.role !== "assistant" ||
-      (timelineEntry.projectedItem?.item.type === "assistant_message" &&
-        timelineEntry.projectedItem.item.delivery === "async")
-    ) {
+    if (message.role !== "assistant") {
       continue;
     }
 
     const responseKey = message.runId
       ? `turn:${message.runId}`
       : `unkeyed:${nullTurnResponseIndex}`;
+    if (
+      timelineEntry.projectedItem?.item.type === "assistant_message" &&
+      timelineEntry.projectedItem.item.delivery === "async"
+    ) {
+      lastAsyncAssistantMessageIdByResponseKey.set(responseKey, message.id);
+      continue;
+    }
     lastAssistantMessageIdByResponseKey.set(responseKey, message.id);
   }
 
-  return new Set(lastAssistantMessageIdByResponseKey.values());
+  const terminal = new Set(lastAssistantMessageIdByResponseKey.values());
+  for (const [responseKey, messageId] of lastAsyncAssistantMessageIdByResponseKey) {
+    if (!lastAssistantMessageIdByResponseKey.has(responseKey)) {
+      terminal.add(messageId);
+    }
+  }
+  return terminal;
 }
 
 interface TurnFold {
@@ -2604,8 +2614,18 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
+    const runFinishedReplying =
+      timelineEntry.message.role === "assistant" &&
+      !timelineEntry.message.streaming &&
+      timelineEntry.message.runId != null &&
+      (timelineEntry.message.runId === endedRunId ||
+        (input.latestRun?.runId === timelineEntry.message.runId &&
+          input.latestRun.status === "waiting" &&
+          !input.isWorking));
+
     const assistantResponseStillInProgress =
       timelineEntry.message.role === "assistant" &&
+      !runFinishedReplying &&
       runIdIsActiveResponse(timelineEntry.message.runId);
 
     const showAssistantMeta =

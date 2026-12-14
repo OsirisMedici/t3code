@@ -105,7 +105,15 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             message={row.message}
             showCopyButton={row.showAssistantCopyButton}
             copyStreaming={row.assistantCopyStreaming}
+            alwaysVisible
           />
+        ) : !row.assistantMetaBelow &&
+          !row.message.streaming &&
+          !row.assistantCopyStreaming &&
+          text.trim() ? (
+          <div className="mt-1.5 flex items-center gap-2 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100">
+            <ReadAloudButton id={readAloudId} text={text} />
+          </div>
         ) : null}
       </div>
     </>
@@ -119,31 +127,50 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const readAloudId = `${ctx.routeThreadKey}:${row.id}`;
 
   return (
     <div className="min-w-0 px-1 py-0.5">
       <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
       {/* Sent messages have no message id; citations name their turn item instead. */}
-      <AssistantCitationSource
-        messageId={MessageId.make(row.id)}
-        {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-        itemKey={row.id}
-        request={ctx.citationRequest}
-        listRef={ctx.listRef}
+      <div
+        data-thread-find-text="true"
+        ref={readAloudHighlightRoot(readAloudId)}
+        onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
+        onMouseLeave={() => clearReadAloudHover(readAloudId)}
+        onClick={(event) => {
+          const reading = jumpReadAloudOnClick(readAloudId, row.text, event.nativeEvent);
+          if (reading)
+            void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
+        }}
       >
-        <ChatMarkdown
-          text={row.text}
-          previewMarkdownFences
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
-          skills={ctx.skills}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onRunShellCommand={ctx.onRunShellCommand}
-          onImageExpand={ctx.onImageExpand}
-        />
-      </AssistantCitationSource>
+        <AssistantCitationSource
+          messageId={MessageId.make(row.id)}
+          {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+          itemKey={row.id}
+          request={ctx.citationRequest}
+          listRef={ctx.listRef}
+        >
+          <ChatMarkdown
+            text={row.text}
+            previewMarkdownFences
+            cwd={ctx.markdownCwd}
+            threadRef={ctx.threadRef ?? undefined}
+            lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
+            skills={ctx.skills}
+            headingLevelOffset={MESSAGE_HEADING_LEVEL}
+            onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+            onRunShellCommand={ctx.onRunShellCommand}
+            onImageExpand={ctx.onImageExpand}
+          />
+        </AssistantCitationSource>
+      </div>
+      {row.text.trim() ? (
+        <div className="mt-1.5 flex items-center gap-2 text-xs tabular-nums">
+          <ReadAloudButton id={readAloudId} text={row.text} />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -369,6 +396,7 @@ export function ProposedPlanTimelineRow({
         cwd={ctx.markdownCwd}
         workspaceRoot={ctx.workspaceRoot}
         findActive={ctx.findActive}
+        readAloudId={`${ctx.routeThreadKey}:${row.id}`}
         citationSource={{
           messageId: MessageId.make(row.id),
           ...(ctx.threadRef ? { threadRef: ctx.threadRef } : {}),

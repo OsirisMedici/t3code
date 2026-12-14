@@ -3950,4 +3950,112 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
     },
   );
+
+  it("shows assistant meta on finished replies when the provider turn ended, when waiting on the user, or when a run only has an async reply", () => {
+    const run1 = RunId.make("run-read-aloud-1");
+    const run2 = RunId.make("run-read-aloud-2");
+    const run3 = RunId.make("run-read-aloud-3");
+    const at = (seconds: number) =>
+      DateTime.formatIso(DateTime.makeUnsafe(Date.parse("2026-01-01T00:00:00Z") + seconds * 1_000));
+
+    const makeReply = (id: string, runId: RunId, text: string, asyncDelivery = false) => ({
+      id,
+      kind: "message" as const,
+      createdAt: at(1),
+      message: {
+        id: MessageId.make(id),
+        role: "assistant" as const,
+        text,
+        runId,
+        createdAt: at(1),
+        updatedAt: at(2),
+        streaming: false,
+      },
+      ...(asyncDelivery
+        ? {
+            projectedItem: {
+              position: 1,
+              visibility: "local" as const,
+              sourceThreadId: ThreadId.make("thread-read-aloud"),
+              sourceItemId: TurnItemId.make(id),
+              item: {
+                id: TurnItemId.make(id),
+                threadId: ThreadId.make("thread-read-aloud"),
+                runId,
+                nodeId: NodeId.make("node-1"),
+                providerThreadId: null,
+                providerTurnId: null,
+                parentItemId: null,
+                ordinal: 1,
+                type: "assistant_message" as const,
+                status: "completed" as const,
+                nativeItemRef: null,
+                title: null,
+                messageId: MessageId.make(id),
+                text,
+                streaming: false,
+                delivery: "async" as const,
+                attachments: [],
+                startedAt: DateTime.makeUnsafe("2026-01-01T00:00:01Z"),
+                createdAt: DateTime.makeUnsafe("2026-01-01T00:00:01Z"),
+                updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:02Z"),
+                completedAt: DateTime.makeUnsafe("2026-01-01T00:00:02Z"),
+              },
+            },
+          }
+        : {}),
+    });
+
+    const endedRows = deriveMessagesTimelineRows({
+      timelineEntries: [makeReply("reply-ended", run1, "Finished while setup wraps up.")],
+      latestRun: {
+        runId: run1,
+        status: "running",
+        startedAt: at(0),
+        completedAt: null,
+        turnEnded: true,
+      },
+      isWorking: true,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(endedRows.find((row) => row.id === "reply-ended")).toMatchObject({
+      showAssistantMeta: true,
+      assistantCopyStreaming: false,
+    });
+
+    const waitingRows = deriveMessagesTimelineRows({
+      timelineEntries: [makeReply("reply-waiting", run2, "Which option would you prefer?")],
+      latestRun: {
+        runId: run2,
+        status: "waiting",
+        startedAt: at(0),
+        completedAt: null,
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(waitingRows.find((row) => row.id === "reply-waiting")).toMatchObject({
+      showAssistantMeta: true,
+      assistantCopyStreaming: false,
+    });
+
+    const asyncOnlyRows = deriveMessagesTimelineRows({
+      timelineEntries: [makeReply("reply-async", run3, "Async summary completed.", true)],
+      latestRun: {
+        runId: run3,
+        status: "completed",
+        startedAt: at(0),
+        completedAt: at(3),
+      },
+      isWorking: false,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+    expect(asyncOnlyRows.find((row) => row.id === "reply-async")).toMatchObject({
+      showAssistantMeta: true,
+      assistantCopyStreaming: false,
+    });
+  });
 });
