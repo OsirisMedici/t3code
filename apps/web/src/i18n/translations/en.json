@@ -23157,5 +23157,8 @@
   "104f8478911a6be7": ["Add ", ["count"], " to draft"],
   "4639226f223a5537": "Add skills to draft",
   "e533a69180a2b268": "Learn locally",
-  "00bf05f8d011afbc": "Clear history"
+  "00bf05f8d011afbc": "Clear history",
+  "dd789a9abdfd85a2": "Run a batch in the preview browser",
+  "2e58039131d7eb71": "List WebMCP tools in the preview browser",
+  "01f3fdbec6933aea": "Call a WebMCP tool in the preview browser"
 }

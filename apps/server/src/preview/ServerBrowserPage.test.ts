@@ -19,6 +19,7 @@ import {
 import * as NodeVM from "node:vm";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
+import * as ServerBrowserWebMcp from "./ServerBrowserWebMcp.ts";
 import { SessionControl } from "./SessionControl.ts";
 
 describe("snapshot deadline diagnostics", () => {
@@ -651,5 +652,310 @@ describe("recording encoder cursor", () => {
     recorder.cursor(80, 0, false);
     expect(at(now, "cursor")).toBe(80);
     expect(at(now, "ring")).toBe(80);
+
+describe("diff-only text snapshots, filtering, and WebMCP", () => {
+  let browser: Browser;
+  let context: BrowserContext;
+  let page: Page;
+  let cdp: CDPSession;
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true });
+  });
+  afterAll(async () => {
+    await browser?.close();
+  });
+  beforeEach(async () => {
+    context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    page = await context.newPage();
+    cdp = await context.newCDPSession(page);
+    await ServerBrowserWebMcp.installWebMcpBridge(cdp);
+  });
+  afterEach(async () => {
+    await context.close();
+  });
+
+  it("returns diff-only changes while keeping untouched refs, redaction, and refsRevoked on navigation", async () => {
+    const consoleEntries: Array<{ level: string; text: string; timestamp: string }> = [
+      { level: "info", text: "boot", timestamp: "2026-12-14T00:00:00.000Z" },
+    ];
+    const networkEntries: Array<{
+      url: string;
+      method: string;
+      status: number | null;
+      failed: boolean;
+      timestamp: string;
+    }> = [];
+    const input = () => ({
+      page,
+      cdp,
+      renderScale: 1 as const,
+      consoleEntries,
+      networkEntries,
+      actionTimeline: [],
+    });
+
+    await page.setContent(`
+      <main>
+        <h1>Orders</h1>
+        <label>Secret <input type="password" value="top-secret-pw" /></label>
+        <a href="data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==">Inline</a>
+        <button id="first" onclick="document.getElementById('status').textContent = 'Saved top-secret-pw';">Save</button>
+        <button id="second" onclick="document.getElementById('status').textContent = 'Second clicked';">Second</button>
+        <p id="status">Idle</p>
+      </main>
+    `);
+
+    const initial = await ServerBrowserPage.snapshotText(input());
+    expect(initial).not.toHaveProperty("screenshot");
+    expect(initial).not.toHaveProperty("visibleText");
+    expect(initial.viewport).toEqual({ width: 1280, height: 800 });
+    expect(initial.consoleEntries).toHaveLength(1);
+    const tree = String(initial.accessibilityTree);
+    expect(tree).not.toContain("top-secret-pw");
+    expect(tree).not.toContain("PHNjcmlwdD");
+
+    const refFor = (label: string) => {
+      const line = tree.split("\n").find((l) => l.includes(`button "${label}"`));
+      const ref = line && /\[ref=([^\]]+)\]/.exec(line)?.[1];
+      expect(ref).toBeDefined();
+      return `aria-ref=${ref!}`;
+    };
+    const saveRef = refFor("Save");
+    const secondRef = refFor("Second");
+
+    // Push a second diagnostic entry; only this new one should appear after click.
+    consoleEntries.push({
+      level: "info",
+      text: "saved-event",
+      timestamp: "2026-12-14T00:00:01.000Z",
+    });
+    const firstAct = await ServerBrowserPage.actAndReadChanges(input(), () =>
+      ServerBrowserPage.click(page, { locator: saveRef, timeoutMs: 2_000 }),
+    );
+    expect(firstAct.readback.changes).toBeDefined();
+    expect(firstAct.readback.accessibilityTree).toBeUndefined();
+    expect(firstAct.readback.changes).toContain("Saved ••••••••");
+    expect(firstAct.readback.changes).not.toContain("top-secret-pw");
+    expect(firstAct.readback.consoleEntries.map((e) => e.text)).toEqual(["saved-event"]);
+
+    // Untouched ref from initial snapshot remains valid without a fresh full snapshot.
+    const secondAct = await ServerBrowserPage.actAndReadChanges(input(), () =>
+      ServerBrowserPage.click(page, { locator: secondRef, timeoutMs: 2_000 }),
+    );
+    expect(secondAct.readback.changes).toContain("Second clicked");
+    expect(secondAct.readback.consoleEntries).toEqual([]);
+
+    // Filtering returns only matching lines with ancestor context and intact refs.
+    const filtered = ServerBrowserPage.filterTree(
+      ServerBrowserPage.reportedTree(page)!,
+      "/second|orders/i",
+    );
+    expect(filtered).toContain('heading "Orders"');
+    expect(filtered).toContain('button "Second"');
+    expect(filtered).not.toContain('button "Save"');
+
+    // Navigation revokes old refs and returns the full tree with reason refsRevoked.
+    const navigated = await ServerBrowserPage.actAndReadChanges(input(), () =>
+      page.goto("data:text/html,<h1>Next%20Page</h1><button>Continue</button>"),
+    );
+    expect(navigated.readback.reason).toBe("refsRevoked");
+    expect(String(navigated.readback.accessibilityTree)).toContain('button "Continue"');
+    await expect(
+      ServerBrowserPage.click(page, { locator: secondRef, timeoutMs: 1_000 }),
+    ).rejects.toMatchObject({
+      tag: "PreviewAutomationInvalidSelectorError",
+      detail: { staleRef: true },
+    });
+  });
+
+  it("returns dialogPending immediately instead of stalling when a click opens a dialog", async () => {
+    let dialogOpen = false;
+    await page.setContent(`<button onclick="alert('hi')">Alert</button>`);
+    const dialogPromise = new Promise<import("playwright-core").Dialog>((resolve) =>
+      page.once("dialog", (dialog) => {
+        dialogOpen = true;
+        resolve(dialog);
+      }),
+    );
+    const snap = await ServerBrowserPage.snapshotText({
+      page,
+      cdp,
+      renderScale: 1,
+      consoleEntries: [],
+      networkEntries: [],
+      actionTimeline: [],
+      hasPendingDialog: () => dialogOpen,
+    });
+    const ref = /\[ref=([^\]]+)\]/.exec(String(snap.accessibilityTree))![1]!;
+    const { readback } = await ServerBrowserPage.actAndReadChanges(
+      {
+        page,
+        cdp,
+        renderScale: 1,
+        consoleEntries: [],
+        networkEntries: [],
+        actionTimeline: [],
+        hasPendingDialog: () => dialogOpen,
+      },
+      () => ServerBrowserPage.click(page, { locator: `aria-ref=${ref}`, timeoutMs: 2_000 }),
+    );
+    expect(readback.dialogPending).toBe(true);
+    await (await dialogPromise).dismiss();
+  });
+
+  it("discovers and invokes imperative and declarative WebMCP tools with redaction and limits", async () => {
+    await page.setContent(`
+      <main>
+        <input type="password" value="super-secret-token" />
+        <form toolname="create_ticket" tooldescription="Creates a support ticket">
+          <label for="title">Ticket title</label>
+          <input id="title" name="title" required />
+          <select name="priority" toolparamdescription="Urgency level">
+            <option value="low">Low</option>
+            <option value="high">High</option>
+          </select>
+          <input type="checkbox" name="notify" />
+          <button type="submit">Create</button>
+        </form>
+        <p id="form-result"></p>
+      </main>
+    `);
+    await page.evaluate(() => {
+      const form = document.querySelector("form")!;
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const data = new FormData(form);
+        document.getElementById("form-result")!.textContent = JSON.stringify({
+          title: data.get("title"),
+          priority: data.get("priority"),
+          notify: (form.querySelector('input[name="notify"]') as HTMLInputElement).checked,
+        });
+      });
+
+      const controller = new AbortController();
+      void (
+        document as unknown as {
+          modelContext: {
+            registerTool: (tool: unknown, options?: { signal?: AbortSignal }) => Promise<void>;
+          };
+        }
+      ).modelContext.registerTool(
+        {
+          name: "lookup_order",
+          description: "Fetches order details by ID",
+          inputSchema: {
+            type: "object",
+            properties: { id: { type: "number" } },
+            required: ["id"],
+          },
+          annotations: { readOnlyHint: true },
+          execute: async (args: { id: number }) => ({
+            id: args.id,
+            note: "leaked super-secret-token",
+            inline: "data:text/plain;base64,SGVsbG8=",
+          }),
+        },
+        { signal: controller.signal },
+      );
+
+      void (
+        document as unknown as {
+          modelContext: { registerTool: (tool: unknown) => Promise<void> };
+        }
+      ).modelContext.registerTool({
+        name: "huge_payload",
+        description: "Returns a payload larger than 64 KB",
+        inputSchema: { type: "object", properties: {} },
+        execute: () => ({ blob: "x".repeat(70_000) }),
+      });
+
+      (window as unknown as { __abortLookup: () => void }).__abortLookup = () => controller.abort();
+    });
+
+    const listed = await ServerBrowserWebMcp.listTools(page, cdp);
+    expect(listed.available).toBe(true);
+    expect(listed.tools.map((t) => `${t.kind}:${t.name}`)).toEqual([
+      "imperative:lookup_order",
+      "imperative:huge_payload",
+      "declarative:create_ticket",
+    ]);
+    expect(listed.tools[0]?.readOnly).toBe(true);
+    expect(listed.tools[2]?.inputSchema).toMatchObject({
+      type: "object",
+      required: ["title"],
+      properties: {
+        title: { type: "string", description: "Ticket title" },
+        priority: { type: "string", enum: ["low", "high"], description: "Urgency level" },
+        notify: { type: "boolean" },
+      },
+    });
+
+    // snapshotText automatically hints registered WebMCP tool names
+    const snap = await ServerBrowserPage.snapshotText({
+      page,
+      cdp,
+      renderScale: 1,
+      consoleEntries: [],
+      networkEntries: [],
+      actionTimeline: [],
+    });
+    expect(snap.webmcpTools).toEqual(["lookup_order", "huge_payload", "create_ticket"]);
+
+    // Imperative invocation masks passwords and strips data: URL payloads
+    const mask = await ServerBrowserPage.readMasker(page, cdp);
+    const lookup = await ServerBrowserWebMcp.callTool(
+      page,
+      cdp,
+      { name: "lookup_order", arguments: { id: 1001 } },
+      5_000,
+      mask,
+    );
+    expect(lookup.value).toEqual({
+      id: 1001,
+      note: "leaked ••••••••",
+      inline: "data:text/plain,…",
+    });
+
+    // Declarative form invocation fills fields and submits the form
+    const formCall = await ServerBrowserWebMcp.callTool(
+      page,
+      cdp,
+      {
+        name: "create_ticket",
+        arguments: { title: "Fix sync", priority: "high", notify: true },
+      },
+      5_000,
+      mask,
+    );
+    expect(formCall.value).toMatchObject({
+      submitted: true,
+      formName: "create_ticket",
+      fieldsSet: ["title", "priority", "notify"],
+    });
+    expect(await page.locator("#form-result").textContent()).toBe(
+      JSON.stringify({ title: "Fix sync", priority: "high", notify: true }),
+    );
+
+    // Oversized WebMCP output is rejected with PreviewAutomationResultTooLargeError
+    await expect(
+      ServerBrowserWebMcp.callTool(page, cdp, { name: "huge_payload" }, 5_000, mask),
+    ).rejects.toMatchObject({ tag: "PreviewAutomationResultTooLargeError" });
+
+    // treeChanges ignores layout box churn and falls back to undefined when diff exceeds LCS cap.
+    expect(
+      ServerBrowserPage.treeChanges(
+        '- button "Save" [ref=e1] [box=10,20,80,30]',
+        '- button "Save" [ref=e1] [box=10,95,80,30]',
+      ),
+    ).toBe("");
+    const bigA = Array.from({ length: 600 }, (_, i) => `- row "A${i}"`).join("\n");
+    const bigB = Array.from({ length: 600 }, (_, i) => `- row "B${i}"`).join("\n");
+    expect(ServerBrowserPage.treeChanges(bigA, bigB)).toBeUndefined();
+
+    // AbortSignal unregisters the imperative tool cleanly
+    await page.evaluate(() => (window as unknown as { __abortLookup: () => void }).__abortLookup());
+    const afterAbort = await ServerBrowserWebMcp.listTools(page, cdp);
+    expect(afterAbort.tools.map((t) => t.name)).toEqual(["huge_payload", "create_ticket"]);
   });
 });
