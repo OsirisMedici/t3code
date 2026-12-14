@@ -177,3 +177,141 @@ describe("claimPreviewRecording", () => {
     ),
   );
 });
+
+it.effect(
+  "preview_batch validates step inputs before calling the broker and routes webmcp tools",
+  () =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+      const connected = yield* Deferred.make<void>();
+      const tabId = PreviewTabId.make("tab-batch");
+      const requests: PreviewAutomationRequest[] = [];
+      const events = yield* broker.connect({
+        clientId: "client-batch",
+        environmentId: scope.environmentId,
+        supportedOperations: [
+          "status",
+          "open",
+          "navigate",
+          "snapshot",
+          "click",
+          "type",
+          "press",
+          "scroll",
+          "evaluate",
+          "waitFor",
+          "recordingStart",
+          "recordingStop",
+          "resize",
+          "setColorScheme",
+          "dialog",
+          "close",
+          "upload",
+          "hover",
+          "select",
+          "drag",
+          "batch",
+          "webmcpList",
+          "webmcpCall",
+        ],
+      });
+      yield* Stream.runForEach(events, (event) => {
+        if (event.type === "connected") return Deferred.succeed(connected, undefined);
+        requests.push(event.request);
+        const result =
+          event.request.operation === "batch"
+            ? {
+                ok: true,
+                completedSteps: 2,
+                totalSteps: 2,
+                url: "https://app.example.test/orders",
+                title: "Orders",
+                loading: false,
+                steps: [
+                  { index: 0, action: "type", status: "succeeded", durationMs: 4 },
+                  { index: 1, action: "click", status: "succeeded", durationMs: 3 },
+                ],
+                changes: '+ heading "Order #1001"',
+                consoleEntries: [],
+                networkEntries: [],
+              }
+            : event.request.operation === "webmcpList"
+              ? {
+                  available: true,
+                  source: "bridge",
+                  url: "https://app.example.test/orders",
+                  title: "Orders",
+                  tools: [
+                    {
+                      name: "list_orders",
+                      description: "List orders",
+                      kind: "imperative",
+                      inputSchema: { type: "object", properties: {} },
+                    },
+                  ],
+                }
+              : {
+                  url: "https://app.example.test/orders",
+                  title: "Orders",
+                  tool: "list_orders",
+                  value: [{ id: 1001 }],
+                };
+        return broker.respond({
+          clientId: "client-batch",
+          connectionId: event.connectionId,
+          requestId: event.request.requestId,
+          ok: true,
+          result,
+        });
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(connected);
+
+      const toolkit = yield* PreviewStandardToolkit.pipe(
+        Effect.provide(McpToolAccess.HandlersLayer.layer(layerStandard)),
+      );
+
+      // Invalid step (modifiers on click) is rejected before hitting the broker.
+      const invalid = yield* toolkit
+        .handle("preview_batch", {
+          tabId,
+          steps: [{ action: "click", locator: "button", modifiers: ["Shift"] }],
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.result);
+      expect(invalid._tag).toBe("Failure");
+      expect(requests).toEqual([]);
+
+      // Valid batch forwards steps and avoids a redundant status call because url is returned.
+      const batch = yield* toolkit
+        .handle("preview_batch", {
+          tabId,
+          steps: [
+            { action: "type", locator: "#q", text: "acme", clear: true },
+            { action: "click", locator: "role=button[name='View']" },
+          ],
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(batch.at(-1)?.result).toMatchObject({
+        ok: true,
+        completedSteps: 2,
+        toolIcon: { _tag: "website", pageUrl: "https://app.example.test/orders" },
+      });
+
+      const listed = yield* toolkit
+        .handle("preview_webmcp_list", { tabId })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(listed.at(-1)?.result).toMatchObject({ available: true, source: "bridge" });
+
+      const called = yield* toolkit
+        .handle("preview_webmcp_call", { tabId, name: "list_orders", arguments: {} })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(called.at(-1)?.result).toMatchObject({
+        tool: "list_orders",
+        value: [{ id: 1001 }],
+        toolIcon: { _tag: "website", pageUrl: "https://app.example.test/orders" },
+      });
+
+      // No redundant status probes were issued for batch, webmcpList, or webmcpCall.
+      expect(requests.map((r) => r.operation)).toEqual(["batch", "webmcpList", "webmcpCall"]);
+    }).pipe(withPreviewScope),
+);

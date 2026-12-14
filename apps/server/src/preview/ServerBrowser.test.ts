@@ -4186,3 +4186,142 @@ it.live("does not let a watching panel resize an explicitly sized viewport", () 
     }),
   ).pipe(Effect.provide(layer)),
 );
+
+it.live("executes preview_batch and webmcp end-to-end with ownership guards in real Chromium", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const chromiumContext = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          chromiumBrowser.newContext({ viewport: { width: 1280, height: 800 } }),
+        ),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      realContextOverride = chromiumContext;
+      const { browser, broker, tabId } = yield* ready;
+      const page = chromiumContext.pages()[0]!;
+      yield* Effect.promise(() =>
+        page.setContent(`<!doctype html><html><body>
+          <nav><a href="#a">Dashboard</a><a href="#b">Orders</a><a href="#c">Customers</a><a href="#d">Settings</a><a href="#e">Reports</a></nav><h1>Batch Demo</h1>
+          <input id="q" aria-label="Search" />
+          <button id="go">Go</button>
+          <p id="out">Waiting</p>
+          <script>
+            document.getElementById("go").addEventListener("click", () => {
+              document.getElementById("out").textContent = "Result: " + document.getElementById("q").value;
+            });
+            if (document.modelContext) {
+              document.modelContext.registerTool({
+                name: "ping",
+                description: "Returns pong",
+                inputSchema: { type: "object", properties: { msg: { type: "string" } } },
+                execute: (args) => ({ pong: args.msg || "ok" }),
+              });
+            }
+          </script>
+        </body></html>`),
+      );
+
+      // Initial text-only snapshot (no screenshot frame, surfaces webmcpTools).
+      const snap = yield* broker.invoke<Record<string, unknown>>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: { pixelsRequired: false },
+      });
+      expect(snap).not.toHaveProperty("screenshot");
+      expect(snap.webmcpTools).toEqual(["ping"]);
+
+      // Multi-step batch executes locally in one broker call.
+      const batch = yield* broker.invoke<{
+        ok: boolean;
+        completedSteps: number;
+        totalSteps: number;
+        changes?: string;
+        steps: Array<{ action: string; status: string; value?: unknown }>;
+      }>({
+        scope,
+        tabId,
+        operation: "batch",
+        input: {
+          steps: [
+            { action: "type", locator: "#q", text: "northwind", clear: true },
+            { action: "click", locator: "#go" },
+            { action: "waitFor", text: "Result: northwind" },
+            { action: "webmcp", tool: "ping", arguments: { msg: "fast" } },
+          ],
+          readAfter: "diff",
+        },
+      });
+      expect(batch.ok).toBe(true);
+      expect(batch.completedSteps).toBe(4);
+      expect(batch.steps[3]?.value).toEqual({ pong: "fast" });
+      expect(batch.changes).toContain("Result: northwind");
+
+      // stopOnError halts on missing selector and skips remaining steps.
+      const partial = yield* broker.invoke<{
+        ok: boolean;
+        completedSteps: number;
+        failedStepIndex?: number;
+        steps: Array<{ status: string }>;
+      }>({
+        scope,
+        tabId,
+        operation: "batch",
+        input: {
+          steps: [
+            { action: "click", locator: "#does-not-exist", timeoutMs: 150 },
+            { action: "click", locator: "#go" },
+          ],
+          stopOnError: true,
+          readAfter: "none",
+        },
+      });
+      expect(partial.ok).toBe(false);
+      expect(partial.completedSteps).toBe(0);
+      expect(partial.failedStepIndex).toBe(0);
+      expect(partial.steps.map((step) => step.status)).toEqual(["failed", "skipped"]);
+
+      // Ownership guard: human takeover blocks batch and webmcpCall, while webmcpList stays readable.
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const listed = yield* broker.invoke<{ available: boolean; tools: Array<{ name: string }> }>({
+        scope,
+        tabId,
+        operation: "webmcpList",
+        input: {},
+      });
+      expect(listed.available).toBe(true);
+      expect(listed.tools.map((t) => t.name)).toEqual(["ping"]);
+
+      const blockedBatch = yield* broker
+        .invoke({
+          scope,
+          tabId,
+          operation: "batch",
+          input: { steps: [{ action: "click", locator: "#go" }] },
+        })
+        .pipe(Effect.flip);
+      expect(blockedBatch).toMatchObject({
+        _tag: "PreviewAutomationControlInterruptedError",
+        reason: "humanControl",
+      });
+
+      const blockedCall = yield* broker
+        .invoke({
+          scope,
+          tabId,
+          operation: "webmcpCall",
+          input: { name: "ping", arguments: {} },
+        })
+        .pipe(Effect.flip);
+      expect(blockedCall).toMatchObject({
+        _tag: "PreviewAutomationControlInterruptedError",
+        reason: "humanControl",
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);

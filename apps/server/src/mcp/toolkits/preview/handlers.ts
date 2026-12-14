@@ -9,9 +9,12 @@ import {
   PreviewAutomationRecordingDesktopUpdateRequiredError,
   PreviewAutomationRecordingArtifact,
   PreviewAutomationActInputs,
+  PreviewAutomationWaitForInput,
   OrchestratorMcpFailure,
   type ToolActivityIcon,
   type ThreadId,
+  type PreviewAutomationBatchResult,
+  type PreviewAutomationBatchStepInput,
   type PreviewAutomationOperation,
   type PreviewAutomationOpenInput,
   type PreviewAutomationRecordingStatus,
@@ -19,7 +22,10 @@ import {
   type PreviewAutomationSetColorSchemeResult,
   type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotMetadata,
+  type PreviewAutomationSnapshotText,
   type PreviewAutomationStatus,
+  type PreviewAutomationWebMcpCallResult,
+  type PreviewAutomationWebMcpListResult,
   type PreviewTabId,
 } from "@t3tools/contracts";
 
@@ -73,7 +79,23 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
     ...(tabId === undefined ? {} : { tabId }),
   });
-  if (["status", "open", "navigate", "snapshot"].includes(operation)) return { result };
+  if (["status", "open", "navigate", "snapshot", "webmcpList"].includes(operation)) {
+    return { result };
+  }
+  const resultUrl =
+    operation !== "evaluate" && typeof result === "object" && result !== null && "url" in result
+      ? (result as { url?: unknown }).url
+      : undefined;
+  if (
+    typeof resultUrl === "string" &&
+    /^https?:\/\//i.test(resultUrl) &&
+    resultUrl.length <= 4096
+  ) {
+    return {
+      result,
+      toolIcon: { _tag: "website" as const, pageUrl: resultUrl },
+    };
+  }
   const statusTabId =
     (operation !== "evaluate" && typeof result === "object" && result !== null
       ? (result as { tabId?: PreviewTabId }).tabId
@@ -116,6 +138,68 @@ const invokeTargeted = <A extends object>(
 const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
   Schema.decodeUnknownEffect(schema),
 );
+const decodeWaitForInput = Schema.decodeUnknownEffect(PreviewAutomationWaitForInput);
+
+// Per-step validation runs inside preview_batch.
+const validateBatchStep = Effect.fnUntraced(function* (
+  step: PreviewAutomationBatchStepInput,
+  index: number,
+) {
+  const { action, ...rest } = step;
+  if (action in PreviewAutomationActInputs) {
+    const actAction = action as keyof typeof PreviewAutomationActInputs;
+    if (
+      rest.modifiers !== undefined &&
+      !("modifiers" in PreviewAutomationActInputs[actAction].fields)
+    ) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `Step ${index}: ${action} does not take modifiers; only press does.`,
+      });
+    }
+    const decoded = yield* decodeActInput[actAction](rest).pipe(
+      Effect.mapError(
+        (cause) =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Step ${index} (${action}): ${cause.message}`,
+          }),
+      ),
+    );
+    return { action: actAction, ...decoded } as PreviewAutomationBatchStepInput;
+  }
+  if (action === "waitFor") {
+    const decoded = yield* decodeWaitForInput(rest).pipe(
+      Effect.mapError(
+        (cause) =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: `Step ${index} (waitFor): ${cause.message}`,
+          }),
+      ),
+    );
+    return { action: "waitFor" as const, ...decoded } as PreviewAutomationBatchStepInput;
+  }
+  if (action === "navigate") {
+    if (!step.url) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `Step ${index} (navigate): provide url.`,
+      });
+    }
+    return step;
+  }
+  if (action === "webmcp") {
+    if (!step.tool) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `Step ${index} (webmcp): provide tool name.`,
+      });
+    }
+    return step;
+  }
+  return step;
+});
 
 const UploadedRecordingArtifact = Schema.Struct({
   ...PreviewAutomationRecordingArtifact.fields,
@@ -224,16 +308,15 @@ const handlers = {
   preview_snapshot: McpToolAccess.readsAsCaller((input) => {
     const { includeImage, save, ...operationInput } = input ?? {};
     // The saved file is for people, so it keeps the resolution the agent's image is capped below.
-    return invokeTargeted<PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata>(
-      "snapshot",
-      {
-        ...operationInput,
-        ...(save === true ? { fullScreenshot: true } : {}),
-        ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
-      },
-    );
+    return invokeTargeted<
+      PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata | PreviewAutomationSnapshotText
+    >("snapshot", {
+      ...operationInput,
+      ...(save === true ? { fullScreenshot: true } : {}),
+      ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
+    });
   }),
-  preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
+  preview_act: McpToolAccess.actsAsCaller(({ action, returnChanges, ...input }) =>
     // The flat schema offers modifiers to every action; decoding would silently drop them.
     (input.modifiers !== undefined && !("modifiers" in PreviewAutomationActInputs[action].fields)
       ? Effect.fail(
@@ -252,11 +335,28 @@ const handlers = {
       Effect.flatMap((decoded) =>
         invokeTargeted<object>(
           action,
-          decoded,
+          returnChanges === undefined ? decoded : { ...decoded, returnChanges },
           "timeoutMs" in decoded ? decoded.timeoutMs : undefined,
         ),
       ),
     ),
+  ),
+  preview_batch: McpToolAccess.actsAsCaller((input) =>
+    Effect.forEach(input.steps, (step, index) => validateBatchStep(step, index)).pipe(
+      Effect.flatMap((steps) =>
+        invokeTargeted<PreviewAutomationBatchResult>(
+          "batch",
+          { ...input, steps },
+          input.timeoutMs ?? 30_000,
+        ),
+      ),
+    ),
+  ),
+  preview_webmcp_list: McpToolAccess.readsAsCaller((input) =>
+    invokeTargeted<PreviewAutomationWebMcpListResult>("webmcpList", input ?? {}),
+  ),
+  preview_webmcp_call: McpToolAccess.actsAsCaller((input) =>
+    invokeTargeted<PreviewAutomationWebMcpCallResult>("webmcpCall", input, input.timeoutMs),
   ),
   preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
     invoke<unknown>("evaluate", input, undefined, tabId).pipe(
