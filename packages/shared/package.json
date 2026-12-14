@@ -439,6 +439,14 @@
       "types": "./src/preview.ts",
       "import": "./src/preview.ts"
     },
+    "./agentCursor": {
+      "types": "./src/agentCursor.ts",
+      "import": "./src/agentCursor.ts"
+    },
+    "./agentCursorDom": {
+      "types": "./src/agentCursorDom.ts",
+      "import": "./src/agentCursorDom.ts"
+    },
     "./previewViewport": {
       "types": "./src/previewViewport.ts",
       "import": "./src/previewViewport.ts"

@@ -234,7 +234,7 @@ export class DesktopBrowserHost extends Context.Service<
     ) => boolean;
     readonly pointers: Stream.Stream<{
       readonly key: DesktopBrowserTabKey;
-      readonly phase: "move" | "click";
+      readonly phase: "move" | "click" | "release";
       readonly x: number;
       readonly y: number;
     }>;
@@ -254,7 +254,7 @@ export const make = Effect.gen(function* () {
   const outbox = yield* PubSub.unbounded<DesktopBrowserEventType>();
   const pointers = yield* PubSub.sliding<{
     readonly key: DesktopBrowserTabKey;
-    readonly phase: "move" | "click";
+    readonly phase: "move" | "click" | "release";
     readonly x: number;
     readonly y: number;
   }>(16);

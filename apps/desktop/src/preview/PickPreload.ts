@@ -89,7 +89,6 @@ ipcRenderer.on(
       recordingCursor ??= installRecordingCursor(document, window, options, (input) =>
         ipcRenderer.send(RECORDING_INPUT_CHANNEL, input),
       );
-      recordingCursor.setTheme(annotationTheme);
       if (controller === "agent" || controller === "human" || controller === "none")
         recordingCursor.setController(controller);
     } else {
@@ -142,7 +141,9 @@ ipcRenderer.on(RECORDING_POINTER_CHANNEL, (_event, point: unknown) => {
   )
     recordingCursor?.move(
       { x: point.x, y: point.y },
-      "phase" in point && point.phase === "click" ? "click" : "move",
+      "phase" in point && (point.phase === "click" || point.phase === "release")
+        ? point.phase
+        : "move",
     );
 });
 
@@ -2045,7 +2046,6 @@ ipcRenderer.on(ANNOTATION_SEND_ENABLED_CHANNEL, (_event, enabled: boolean) => {
 });
 ipcRenderer.on(ANNOTATION_THEME_CHANNEL, (_event, theme: DesktopPreviewAnnotationTheme) => {
   annotationTheme = theme;
-  recordingCursor?.setTheme(theme);
   activeSession?.applyTheme(theme);
 });
 ipcRenderer.on(CANCEL_PICK_CHANNEL, () => activeSession?.teardown(false));

@@ -194,7 +194,8 @@ export interface PreviewStreamProbe {
 }
 
 export interface PreviewStreamPointer {
-  readonly phase: "move" | "click";
+  /** `release` hides the cursor when the agent's turn ends. */
+  readonly phase: "move" | "click" | "release";
   readonly x: number;
   readonly y: number;
   readonly sequence: number;
@@ -399,7 +400,7 @@ export function createPreviewStreamClient(
         events.onFileChooser?.(null);
       } else if (
         type === "pointer" &&
-        (phase === "move" || phase === "click") &&
+        (phase === "move" || phase === "click" || phase === "release") &&
         typeof x === "number" &&
         typeof y === "number" &&
         typeof sequence === "number"

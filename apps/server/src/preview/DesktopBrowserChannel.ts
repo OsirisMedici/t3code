@@ -54,7 +54,11 @@ export class DesktopBrowserChannel extends Context.Service<
     readonly endpoint: (key: DesktopTabKey) => Effect.Effect<string, never, Scope.Scope>;
     readonly pointer: (
       key: DesktopTabKey,
-      pointer: { readonly phase: "move" | "click"; readonly x: number; readonly y: number },
+      pointer: {
+        readonly phase: "move" | "click" | "release";
+        readonly x: number;
+        readonly y: number;
+      },
     ) => Effect.Effect<void>;
     readonly viewerSize: (
       key: DesktopTabKey,
