@@ -14109,7 +14109,13 @@
     [
       "count",
       "plural",
-      { "one": [["count"], " en ejecución"], "other": [["count"], " en ejecución"] }
+      {
+        "one": [["count"], " en ejecución"],
+        "other": [["count"], " en ejecución"]
+      }
     ]
-  ]
+  ],
+  "dd789a9abdfd85a2": "Ejecutar un lote en el navegador de vista previa",
+  "2e58039131d7eb71": "Listar herramientas WebMCP en el navegador de vista previa",
+  "01f3fdbec6933aea": "Llamar a una herramienta WebMCP en el navegador de vista previa"
 }

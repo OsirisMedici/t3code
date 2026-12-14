@@ -18,6 +18,9 @@ import {
   PreviewViewportSetting as PreviewViewportSettingSchema,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   type PreviewAutomationActionEvent,
+  type PreviewAutomationBatchInput,
+  type PreviewAutomationBatchResult,
+  type PreviewAutomationBatchStepResult,
   type PreviewAutomationClickInput,
   type PreviewAutomationDialogInput,
   type PreviewAutomationConsoleEntry,
@@ -39,6 +42,7 @@ import {
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
+  type PreviewAutomationWebMcpCallInput,
   PreviewClearProfileError,
   type PreviewEvent,
   type PreviewNavStatus,
@@ -93,6 +97,7 @@ import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
+import * as ServerBrowserWebMcp from "./ServerBrowserWebMcp.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
@@ -583,7 +588,10 @@ const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new 
   "status",
   "snapshot",
   "waitFor",
+  "webmcpList",
 ]);
+
+const MAX_BATCH_RESULT_BYTES = 24_000;
 
 const AGENT_TAB_LIMIT = 8;
 const SERVER_TAB_LIMIT = 32;
@@ -1482,6 +1490,7 @@ const make = Effect.gen(function* () {
       );
     // Desktop tabs keep the desktop shell's own handling of HTTP auth.
     await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
+    await ServerBrowserWebMcp.installWebMcpBridge(cdp);
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await presentAsChrome(cdp, host);
@@ -3192,6 +3201,389 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const snapshotInputOf = (tab: ServerTab): ServerBrowserPage.SnapshotInput => ({
+    ...tab,
+    renderScale: tab.desktop ? "display" : RENDER_SCALE,
+    hasPendingDialog: () => tab.dialog !== null,
+  });
+
+  const readChangesSafe = async (
+    tab: ServerTab,
+    timeoutMs: number,
+    options: ServerBrowserPage.ReadChangesOptions = {},
+  ): Promise<ServerBrowserPage.ReadChangesResult> => {
+    try {
+      return await ServerBrowserPage.readChanges(snapshotInputOf(tab), {
+        ...options,
+        timeoutMs,
+      });
+    } catch {
+      return {
+        url: tab.page.isClosed() ? "" : ServerBrowserPage.withoutDataPayload(tab.page.url()),
+        title: "",
+        loading: tab.loading,
+        changes: tab.loading
+          ? "(navigation in progress; call preview_snapshot once loaded)"
+          : "(page busy; call preview_snapshot to inspect)",
+        consoleEntries: [],
+        networkEntries: [],
+      };
+    }
+  };
+
+  const runActionWithChanges = async <A>(
+    tab: ServerTab,
+    rawInput: unknown,
+    deadlineMs: number,
+    action: () => Promise<A>,
+  ) => {
+    const result = await action();
+    if (
+      typeof rawInput === "object" &&
+      rawInput !== null &&
+      "returnChanges" in rawInput &&
+      rawInput.returnChanges === false
+    ) {
+      return result;
+    }
+    const remaining = Math.max(1_000, Math.floor(deadlineMs - performance.now()));
+    const readback = await readChangesSafe(tab, remaining, { keepRefs: true });
+    const selected =
+      typeof result === "object" &&
+      result !== null &&
+      "selected" in result &&
+      Array.isArray((result as { selected?: unknown }).selected)
+        ? { selected: (result as { selected: Array<string> }).selected }
+        : {};
+    return { ...readback, ...selected };
+  };
+
+  const boundBatchResult = (result: PreviewAutomationBatchResult): PreviewAutomationBatchResult => {
+    const omitted: Array<string> = [];
+    const mutableSteps: Array<{
+      -readonly [K in keyof PreviewAutomationBatchStepResult]: PreviewAutomationBatchStepResult[K];
+    }> = result.steps.map((step) => ({ ...step }));
+    const copy: {
+      -readonly [K in keyof PreviewAutomationBatchResult]: PreviewAutomationBatchResult[K];
+    } = {
+      ...result,
+      steps: mutableSteps,
+      consoleEntries: [...result.consoleEntries],
+      networkEntries: [...result.networkEntries],
+    };
+    const sizeOf = () =>
+      Buffer.byteLength(JSON.stringify(omitted.length > 0 ? { ...copy, omitted } : copy), "utf8");
+    if (sizeOf() <= MAX_BATCH_RESULT_BYTES) return result;
+    if (copy.networkEntries.length > 0) {
+      omitted.push(`${copy.networkEntries.length} networkEntries`);
+      copy.networkEntries = [];
+    }
+    if (sizeOf() > MAX_BATCH_RESULT_BYTES && copy.consoleEntries.length > 0) {
+      omitted.push(`${copy.consoleEntries.length} consoleEntries`);
+      copy.consoleEntries = [];
+    }
+    for (const step of mutableSteps) {
+      if (sizeOf() <= MAX_BATCH_RESULT_BYTES) break;
+      if (step.snapshot && step.snapshot.length > 1_000) {
+        step.snapshot = `${cutText(step.snapshot, 1_000)}…`;
+        omitted.push(`step ${step.index} snapshot truncated`);
+      }
+      if (sizeOf() > MAX_BATCH_RESULT_BYTES && step.value !== undefined) {
+        const text = JSON.stringify(step.value);
+        if (text.length > 1_000) {
+          step.value = `${cutText(text, 1_000)}…`;
+          omitted.push(`step ${step.index} value truncated`);
+        }
+      }
+    }
+    if (sizeOf() > MAX_BATCH_RESULT_BYTES && typeof copy.changes === "string") {
+      const budget = Math.max(
+        2_000,
+        copy.changes.length - (sizeOf() - MAX_BATCH_RESULT_BYTES) - 200,
+      );
+      copy.changes = `${cutText(copy.changes, budget)}…`;
+      omitted.push(`changes after ${budget} characters`);
+    }
+    if (sizeOf() > MAX_BATCH_RESULT_BYTES && typeof copy.accessibilityTree === "string") {
+      const budget = Math.max(
+        2_000,
+        copy.accessibilityTree.length - (sizeOf() - MAX_BATCH_RESULT_BYTES) - 200,
+      );
+      copy.accessibilityTree = `${cutText(copy.accessibilityTree, budget)}…`;
+      omitted.push(`accessibilityTree after ${budget} characters`);
+    }
+    return omitted.length > 0 ? { ...copy, omitted } : copy;
+  };
+
+  const executeBatch = async (
+    tab: ServerTab,
+    batchInput: PreviewAutomationBatchInput,
+    requestDeadlineMs: number,
+  ): Promise<PreviewAutomationBatchResult> => {
+    const batchDeadlineMs = Math.min(
+      requestDeadlineMs,
+      performance.now() + (batchInput.timeoutMs ?? 30_000),
+    );
+    const stopOnError = batchInput.stopOnError ?? true;
+    const readAfter = batchInput.readAfter ?? "diff";
+    const controlGeneration = tab.control.generation;
+    const stepResults: Array<PreviewAutomationBatchStepResult> = [];
+    let completedSteps = 0;
+    let failedStepIndex: number | undefined;
+    let dialogPending = false;
+    let lastSnapshotStep: ServerBrowserPage.ReadChangesResult | undefined;
+
+    for (let index = 0; index < batchInput.steps.length; index += 1) {
+      const step = batchInput.steps[index]!;
+      if (tab.control.generation !== controlGeneration) {
+        throw new BrowserControlInterrupted({
+          message: "Browser control changed while executing the batch.",
+          reason: "interrupted",
+        });
+      }
+      if (tab.dialog !== null) {
+        dialogPending = true;
+        stepResults.push({ index, action: step.action, status: "skipped", durationMs: 0 });
+        continue;
+      }
+      if (tab.page.isClosed()) {
+        stepResults.push({ index, action: step.action, status: "skipped", durationMs: 0 });
+        continue;
+      }
+      const remainingMs = Math.floor(batchDeadlineMs - performance.now());
+      if (remainingMs <= 0) {
+        failedStepIndex ??= index;
+        stepResults.push({
+          index,
+          action: step.action,
+          status: "failed",
+          durationMs: 0,
+          error: {
+            tag: "PreviewAutomationTimeoutError",
+            message: "Batch timeout exceeded before this step could start.",
+          },
+        });
+        if (stopOnError) {
+          for (let rest = index + 1; rest < batchInput.steps.length; rest += 1) {
+            stepResults.push({
+              index: rest,
+              action: batchInput.steps[rest]!.action,
+              status: "skipped",
+              durationMs: 0,
+            });
+          }
+          break;
+        }
+        continue;
+      }
+      const stepTimeout = Math.max(1, Math.min(step.timeoutMs ?? remainingMs, remainingMs));
+      const startedAt = performance.now();
+      lastSnapshotStep = undefined;
+      try {
+        let selected: Array<string> | undefined;
+        let snapshotText: string | undefined;
+        let snapshotReason: ServerBrowserPage.ReadChangesResult["reason"];
+        let value: unknown;
+
+        switch (step.action) {
+          case "click":
+            await recordAction(tab, "click", () =>
+              ServerBrowserPage.click(
+                tab.page,
+                { ...step, timeoutMs: stepTimeout } as PreviewAutomationClickInput,
+                pointerFor(tab),
+              ),
+            );
+            break;
+          case "type":
+            await recordAction(tab, "type", () =>
+              ServerBrowserPage.type(tab.page, {
+                ...step,
+                timeoutMs: stepTimeout,
+              } as PreviewAutomationTypeInput),
+            );
+            break;
+          case "hover":
+            await recordAction(tab, "hover", () =>
+              ServerBrowserPage.hover(
+                tab.page,
+                { ...step, timeoutMs: stepTimeout } as PreviewAutomationHoverInput,
+                pointerFor(tab),
+              ),
+            );
+            break;
+          case "select": {
+            const res = await recordAction(tab, "select", () =>
+              ServerBrowserPage.select(tab.page, {
+                ...step,
+                timeoutMs: stepTimeout,
+              } as PreviewAutomationSelectInput),
+            );
+            selected = [...res.selected];
+            break;
+          }
+          case "drag":
+            await recordAction(tab, "drag", () =>
+              ServerBrowserPage.drag(
+                tab.page,
+                { ...step, timeoutMs: stepTimeout } as PreviewAutomationDragInput,
+                pointerFor(tab),
+              ),
+            );
+            break;
+          case "upload":
+            await recordAction(tab, "upload", () =>
+              uploadFiles(tab, {
+                ...step,
+                timeoutMs: stepTimeout,
+              } as PreviewAutomationUploadInput),
+            );
+            break;
+          case "press":
+            await recordAction(tab, "press", () =>
+              ServerBrowserPage.press(tab.page, step as PreviewAutomationPressInput),
+            );
+            break;
+          case "scroll":
+            await recordAction(tab, "scroll", () =>
+              ServerBrowserPage.scroll(tab.page, step as PreviewAutomationScrollInput),
+            );
+            break;
+          case "waitFor":
+            await ServerBrowserPage.waitFor(tab.page, {
+              ...step,
+              timeoutMs: stepTimeout,
+            } as PreviewAutomationWaitForInput);
+            break;
+          case "navigate": {
+            const url = step.url ? normalizePreviewUrl(step.url) : undefined;
+            if (!url) {
+              throw new ServerBrowserPage.ServerBrowserOperationError({
+                tag: "PreviewAutomationExecutionError",
+                message: "Batch navigate step requires a url.",
+              });
+            }
+            await recordAction(tab, "navigate", () =>
+              navigate(tab, url, step.readiness ?? "load", stepTimeout),
+            );
+            break;
+          }
+          case "snapshot": {
+            const read = await ServerBrowserPage.readChanges(snapshotInputOf(tab), {
+              mode: step.mode ?? "diff",
+              filter: step.filter,
+              timeoutMs: stepTimeout,
+            });
+            lastSnapshotStep = read;
+            snapshotText = read.changes ?? String(read.accessibilityTree ?? "");
+            snapshotReason = read.reason;
+            break;
+          }
+          case "webmcp": {
+            if (!step.tool) {
+              throw new ServerBrowserPage.ServerBrowserOperationError({
+                tag: "PreviewAutomationExecutionError",
+                message: "Batch webmcp step requires a tool name.",
+              });
+            }
+            const res = await recordAction(tab, "webmcpCall", async () => {
+              const mask = await ServerBrowserPage.readMasker(tab.page, tab.cdp);
+              return ServerBrowserWebMcp.callTool(
+                tab.page,
+                tab.cdp,
+                { name: step.tool!, arguments: step.arguments, timeoutMs: stepTimeout },
+                stepTimeout,
+                mask,
+              );
+            });
+            value = res.value;
+            break;
+          }
+        }
+        completedSteps += 1;
+        stepResults.push({
+          index,
+          action: step.action,
+          status: "succeeded",
+          durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+          ...(selected !== undefined ? { selected } : {}),
+          ...(snapshotText !== undefined ? { snapshot: snapshotText } : {}),
+          ...(snapshotReason !== undefined ? { reason: snapshotReason } : {}),
+          ...(value !== undefined ? { value } : {}),
+        });
+        if (tab.dialog !== null) dialogPending = true;
+      } catch (cause) {
+        const opError = ServerBrowserPage.toOperationError(cause, stepTimeout);
+        failedStepIndex ??= index;
+        stepResults.push({
+          index,
+          action: step.action,
+          status: "failed",
+          durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+          error: { tag: opError.tag, message: opError.message },
+        });
+        if (stopOnError) {
+          for (let rest = index + 1; rest < batchInput.steps.length; rest += 1) {
+            stepResults.push({
+              index: rest,
+              action: batchInput.steps[rest]!.action,
+              status: "skipped",
+              durationMs: 0,
+            });
+          }
+          break;
+        }
+      }
+    }
+
+    const shouldReadFinal =
+      readAfter !== "none" &&
+      lastSnapshotStep === undefined &&
+      !dialogPending &&
+      !tab.page.isClosed();
+    const finalRead = shouldReadFinal
+      ? await readChangesSafe(
+          tab,
+          Math.max(1_000, Math.floor(batchDeadlineMs - performance.now())),
+          {
+            mode: readAfter,
+            filter: batchInput.filter,
+            keepRefs: readAfter !== "full",
+          },
+        )
+      : lastSnapshotStep;
+
+    const url =
+      finalRead?.url ??
+      (tab.page.isClosed() ? "" : ServerBrowserPage.withoutDataPayload(tab.page.url()));
+    const title = finalRead?.title ?? "";
+    const loading = finalRead?.loading ?? tab.loading;
+
+    return boundBatchResult({
+      ok: failedStepIndex === undefined,
+      completedSteps,
+      totalSteps: batchInput.steps.length,
+      ...(failedStepIndex === undefined ? {} : { failedStepIndex }),
+      url,
+      title,
+      loading,
+      ...(dialogPending || finalRead?.dialogPending ? { dialogPending: true } : {}),
+      steps: stepResults,
+      ...(lastSnapshotStep === undefined && finalRead?.changes !== undefined
+        ? { changes: finalRead.changes }
+        : {}),
+      ...(lastSnapshotStep === undefined && finalRead?.accessibilityTree !== undefined
+        ? { accessibilityTree: finalRead.accessibilityTree }
+        : {}),
+      ...(lastSnapshotStep === undefined && finalRead?.reason !== undefined
+        ? { reason: finalRead.reason }
+        : {}),
+      consoleEntries: finalRead?.consoleEntries ?? [],
+      networkEntries: finalRead?.networkEntries ?? [],
+      ...(finalRead?.webmcpTools ? { webmcpTools: finalRead.webmcpTools } : {}),
+    });
+  };
+
   const executeTabOperation = async (
     tab: ServerTab,
     request: PreviewAutomationRequest,
@@ -3292,61 +3684,108 @@ const make = Effect.gen(function* () {
       case "snapshot": {
         const snapshotInput = input as PreviewAutomationSnapshotInput | undefined;
         const rendering = {
-          ...tab,
-          renderScale: tab.desktop ? "display" : RENDER_SCALE,
+          ...snapshotInputOf(tab),
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
-        const snapshot = await withScreencastsPaused(tab, () =>
+        // Text-only snapshots skip frame capture entirely, so live screencasts stay running.
+        const snapshot =
           snapshotInput?.pixelsRequired === false
-            ? ServerBrowserPage.snapshotMetadata(rendering)
-            : ServerBrowserPage.snapshot(rendering),
-        );
+            ? await ServerBrowserPage.snapshotText(rendering)
+            : await withScreencastsPaused(tab, () => ServerBrowserPage.snapshot(rendering));
         const loadError = loadErrorOf(tab);
         return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
       }
       case "click": {
-        // Time spent queued behind other work on this tab counts against the broker's deadline.
         const clickInput = {
           ...(input as PreviewAutomationClickInput),
           timeoutMs: Math.max(1, Math.floor(deadlineMs - performance.now())),
         };
-        await recordAction(tab, "click", () =>
-          ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab)),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "click", () =>
+            ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab)),
+          ),
         );
-        return undefined;
       }
       case "hover":
-        return recordAction(tab, "hover", () =>
-          ServerBrowserPage.hover(tab.page, input as PreviewAutomationHoverInput, pointerFor(tab)),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "hover", () =>
+            ServerBrowserPage.hover(
+              tab.page,
+              input as PreviewAutomationHoverInput,
+              pointerFor(tab),
+            ),
+          ),
         );
       case "select":
-        return recordAction(tab, "select", () =>
-          ServerBrowserPage.select(tab.page, input as PreviewAutomationSelectInput),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "select", () =>
+            ServerBrowserPage.select(tab.page, input as PreviewAutomationSelectInput),
+          ),
         );
       case "drag":
-        return recordAction(tab, "drag", () =>
-          ServerBrowserPage.drag(tab.page, input as PreviewAutomationDragInput, pointerFor(tab)),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "drag", () =>
+            ServerBrowserPage.drag(tab.page, input as PreviewAutomationDragInput, pointerFor(tab)),
+          ),
         );
       case "upload":
-        return recordAction(tab, "upload", () =>
-          uploadFiles(tab, input as PreviewAutomationUploadInput),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "upload", () =>
+            uploadFiles(tab, input as PreviewAutomationUploadInput),
+          ),
         );
       case "type": {
-        // As for click: typing stops at the broker's deadline instead of running on after the reply.
         const typeInput = {
           ...(input as PreviewAutomationTypeInput),
           timeoutMs: Math.max(1, Math.floor(deadlineMs - performance.now())),
         };
-        return recordAction(tab, "type", () => ServerBrowserPage.type(tab.page, typeInput));
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "type", () => ServerBrowserPage.type(tab.page, typeInput)),
+        );
       }
       case "press":
-        return recordAction(tab, "press", () =>
-          ServerBrowserPage.press(tab.page, input as PreviewAutomationPressInput),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "press", () =>
+            ServerBrowserPage.press(tab.page, input as PreviewAutomationPressInput),
+          ),
         );
       case "scroll":
-        return recordAction(tab, "scroll", () =>
-          ServerBrowserPage.scroll(tab.page, input as PreviewAutomationScrollInput),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "scroll", () =>
+            ServerBrowserPage.scroll(tab.page, input as PreviewAutomationScrollInput),
+          ),
         );
+      case "batch":
+        return executeBatch(tab, input as PreviewAutomationBatchInput, deadlineMs);
+      case "webmcpList":
+        return ServerBrowserWebMcp.listTools(tab.page, tab.cdp);
+      case "webmcpCall": {
+        const callInput = input as PreviewAutomationWebMcpCallInput;
+        const remaining = Math.max(1, Math.floor(deadlineMs - performance.now()));
+        const timeoutMs = Math.min(callInput.timeoutMs ?? remaining, remaining);
+        const result = await recordAction(tab, "webmcpCall", async () => {
+          const mask = await ServerBrowserPage.readMasker(tab.page, tab.cdp);
+          return ServerBrowserWebMcp.callTool(tab.page, tab.cdp, callInput, timeoutMs, mask);
+        });
+        if (callInput.returnChanges !== true) return result;
+        const readback = await readChangesSafe(
+          tab,
+          Math.max(1_000, Math.floor(deadlineMs - performance.now())),
+        );
+        return {
+          ...result,
+          url: readback.url || result.url,
+          title: readback.title || result.title,
+          ...(readback.dialogPending ? { dialogPending: true } : {}),
+          ...(readback.changes !== undefined ? { changes: readback.changes } : {}),
+          ...(readback.accessibilityTree !== undefined
+            ? { accessibilityTree: readback.accessibilityTree }
+            : {}),
+          ...(readback.reason !== undefined ? { reason: readback.reason } : {}),
+          consoleEntries: readback.consoleEntries,
+          networkEntries: readback.networkEntries,
+        };
+      }
       case "evaluate":
         return ServerBrowserPage.evaluate(
           tab.cdp,

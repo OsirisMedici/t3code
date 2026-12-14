@@ -14140,6 +14140,16 @@
     " % sollten jetzt verbraucht sein"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " läuft"],
+        "other": [["count"], " laufen"]
+      }
+    ]
+  ],
+  "dd789a9abdfd85a2": "Einen Batch im Vorschaubrowser ausführen",
+  "2e58039131d7eb71": "WebMCP-Tools im Vorschaubrowser auflisten",
+  "01f3fdbec6933aea": "Ein WebMCP-Tool im Vorschaubrowser aufrufen"
 }

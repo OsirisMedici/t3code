@@ -14147,6 +14147,16 @@
     " % utilisé à ce stade"
   ],
   "7a101aceb8045610": [
-    ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
-  ]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cours"],
+        "other": [["count"], " en cours"]
+      }
+    ]
+  ],
+  "dd789a9abdfd85a2": "Exécuter un lot dans le navigateur d'aperçu",
+  "2e58039131d7eb71": "Lister les outils WebMCP dans le navigateur d'aperçu",
+  "01f3fdbec6933aea": "Appeler un outil WebMCP dans le navigateur d'aperçu"
 }

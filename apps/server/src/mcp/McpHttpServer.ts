@@ -514,10 +514,10 @@ const hasLongString = (entry: unknown, max: number) =>
 type SnapshotMetadata = {
   readonly url: string;
   readonly title: string;
-  readonly visibleText: string;
+  readonly visibleText?: string | undefined;
   readonly consoleEntries: ReadonlyArray<unknown>;
   readonly networkEntries: ReadonlyArray<unknown>;
-  readonly actionTimeline: ReadonlyArray<unknown>;
+  readonly actionTimeline?: ReadonlyArray<unknown> | undefined;
   readonly [key: string]: unknown;
 };
 
@@ -549,13 +549,17 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
   ) {
     omitted.push(`url or title after ${MAX_SNAPSHOT_IDENTIFIER_CHARS} characters`);
   }
+  const hasActionTimeline = metadata.actionTimeline !== undefined;
+  const hasVisibleText = typeof metadata.visibleText === "string";
   const bounded = {
     ...withoutTree,
     url: cutText(metadata.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
     title: cutText(metadata.title, MAX_SNAPSHOT_IDENTIFIER_CHARS),
     consoleEntries: tail(metadata.consoleEntries, "console entries"),
     networkEntries: tail(metadata.networkEntries, "network entries"),
-    actionTimeline: tail(metadata.actionTimeline, "action timeline entries"),
+    ...(hasActionTimeline
+      ? { actionTimeline: tail(metadata.actionTimeline, "action timeline entries") }
+      : {}),
   };
 
   // Per-field character caps can still exceed the total byte ceiling.
@@ -563,20 +567,23 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
   const lists: Record<(typeof shedOrder)[number], ReadonlyArray<unknown>> = {
     consoleEntries: bounded.consoleEntries,
     networkEntries: bounded.networkEntries,
-    actionTimeline: bounded.actionTimeline,
+    actionTimeline: hasActionTimeline ? bounded.actionTimeline! : [],
   };
   const dropped: Record<(typeof shedOrder)[number], number> = {
     consoleEntries: 0,
     networkEntries: 0,
     actionTimeline: 0,
   };
-  let visibleTextChars = Math.min(metadata.visibleText.length, MAX_SNAPSHOT_VISIBLE_TEXT_CHARS);
+  const visibleTextSource = hasVisibleText ? metadata.visibleText : "";
+  let visibleTextChars = Math.min(visibleTextSource.length, MAX_SNAPSHOT_VISIBLE_TEXT_CHARS);
   let ariaTreeChars = Math.min(ariaTree?.length ?? 0, 20_000);
   const value = () => ({
     ...bounded,
     ...(ariaTree === undefined ? {} : { accessibilityTree: cutText(ariaTree, ariaTreeChars) }),
-    visibleText: cutText(metadata.visibleText, visibleTextChars),
-    ...lists,
+    ...(hasVisibleText ? { visibleText: cutText(visibleTextSource, visibleTextChars) } : {}),
+    consoleEntries: lists.consoleEntries,
+    networkEntries: lists.networkEntries,
+    ...(hasActionTimeline ? { actionTimeline: lists.actionTimeline } : {}),
   });
   let text = encodeJsonText(value());
   while (utf8Length(text) > MAX_SNAPSHOT_TEXT_BYTES) {
@@ -604,7 +611,7 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
     }
     text = encodeJsonText(value());
   }
-  if (visibleTextChars < metadata.visibleText.length) {
+  if (hasVisibleText && visibleTextChars < visibleTextSource.length) {
     omitted.push(
       `visibleText after ${visibleTextChars} characters (use preview_evaluate for more)`,
     );
@@ -613,8 +620,10 @@ const boundSnapshotMetadata = (metadata: SnapshotMetadata) => {
     omitted.push(`accessibilityTree after ${ariaTreeChars} characters`);
   }
   for (const key of shedOrder) {
+    const initialCount =
+      key === "actionTimeline" ? (bounded.actionTimeline?.length ?? 0) : bounded[key].length;
     if (dropped[key] > 0) {
-      omitted.push(`${dropped[key]} of ${bounded[key].length} ${key}`);
+      omitted.push(`${dropped[key]} of ${initialCount} ${key}`);
     }
   }
   return { value: value(), text, omitted };
@@ -796,7 +805,7 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
             Effect.gen(function* () {
               const snapshot = encodedResult as SnapshotMetadata & {
                 readonly url: string;
-                readonly screenshot: {
+                readonly screenshot?: {
                   readonly mimeType?: "image/png";
                   readonly data?: string;
                   readonly width: number;
@@ -807,14 +816,14 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
               const { screenshot, fullScreenshot, ...page } = snapshot;
               const includeImage = payload?.includeImage === true;
               const needsPixels = payload?.save === true || includeImage;
-              if (needsPixels && (screenshot.mimeType !== "image/png" || !screenshot.data)) {
+              if (needsPixels && (screenshot?.mimeType !== "image/png" || !screenshot.data)) {
                 return yield* new OrchestratorMcpFailure({
                   code: "invalid_request",
                   message: "Preview snapshot did not contain requested PNG pixels.",
                 });
               }
               const png =
-                needsPixels && screenshot.data
+                needsPixels && screenshot?.data
                   ? new Uint8Array(Buffer.from(screenshot.data, "base64"))
                   : undefined;
               const screenshotPath =
@@ -840,11 +849,15 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
               }
               const metadata = {
                 ...page,
-                screenshot: {
-                  mimeType: "image/png" as const,
-                  width: screenshot.width,
-                  height: screenshot.height,
-                },
+                ...(screenshot === undefined
+                  ? {}
+                  : {
+                      screenshot: {
+                        mimeType: "image/png" as const,
+                        width: screenshot.width,
+                        height: screenshot.height,
+                      },
+                    }),
                 ...(screenshotPath === undefined ? {} : { screenshotPath }),
               };
               const bounded = boundSnapshotMetadata(metadata);

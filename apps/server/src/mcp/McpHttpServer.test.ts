@@ -455,6 +455,36 @@ it.effect("advertises the compact input schema for every registered tool", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("returns text-only preview_snapshot results without requiring screenshot pixels", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const inputs = yield* serveSnapshots("mcp-text-snapshot-client", {
+        url: "http://example.test/orders",
+        title: "Orders",
+        loading: false,
+        viewport: { width: 1280, height: 800 },
+        accessibilityTree: '- heading "Orders" [level=1] [ref=t3-1-e1]',
+        consoleEntries: [],
+        networkEntries: [],
+        webmcpTools: ["list_orders"],
+      });
+      const result = yield* callSnapshot({});
+      expect(result.isError).toBe(false);
+      expect(inputs).toEqual([{ pixelsRequired: false }]);
+      expect(result.structuredContent).toEqual({
+        url: "http://example.test/orders",
+        title: "Orders",
+        loading: false,
+        viewport: { width: 1280, height: 800 },
+        accessibilityTree: '- heading "Orders" [level=1] [ref=t3-1-e1]',
+        consoleEntries: [],
+        networkEntries: [],
+        webmcpTools: ["list_orders"],
+      });
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("checks each preview_act action against that action's own input", () =>
   Effect.scoped(
     Effect.gen(function* () {

@@ -3,6 +3,9 @@ import {
   OrchestratorMcpFailure,
   ToolActivityIcon,
   PreviewAutomationActInput,
+  PreviewAutomationActResult,
+  PreviewAutomationBatchInput,
+  PreviewAutomationBatchResult,
   PreviewAutomationDialogInput,
   PreviewAutomationError,
   PreviewAutomationEvaluateInput,
@@ -17,9 +20,14 @@ import {
   PreviewAutomationSetColorSchemeResult,
   PreviewAutomationSnapshot,
   PreviewAutomationSnapshotMetadata,
+  PreviewAutomationSnapshotText,
   PreviewAutomationStatus,
   PreviewAutomationTabTargetInput,
   PreviewAutomationWaitForInput,
+  PreviewAutomationWebMcpCallInput,
+  PreviewAutomationWebMcpCallResult,
+  PreviewAutomationWebMcpListInput,
+  PreviewAutomationWebMcpListResult,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
@@ -159,7 +167,11 @@ export const PreviewSnapshotTool = safeBrowserTool(
         }),
       ),
     }),
-    success: Schema.Union([PreviewAutomationSnapshot, PreviewAutomationSnapshotMetadata]),
+    success: Schema.Union([
+      PreviewAutomationSnapshot,
+      PreviewAutomationSnapshotMetadata,
+      PreviewAutomationSnapshotText,
+    ]),
     failure: PreviewToolFailure,
     dependencies,
   }).annotate(Tool.Title, "Inspect browser page"),
@@ -168,15 +180,49 @@ export const PreviewSnapshotTool = safeBrowserTool(
 const PreviewActTool = browserTool(
   Tool.make("preview_act", {
     description:
-      "Act on the chosen tab. Target with `locator='aria-ref=<ref>'` from `preview_snapshot`; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: the tab, or one container with a locator; positive `deltaY` scrolls down, positive `deltaX` right.",
+      "Act on the chosen tab and return a diff of visible page changes and new diagnostics in the same reply (no follow-up `preview_snapshot` needed; pass `returnChanges=false` to skip readback). Target with `locator='aria-ref=<ref>'` from `preview_snapshot` or Playwright locators; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: the tab, or one container with a locator; positive `deltaY` scrolls down, positive `deltaX` right.",
     parameters: PreviewAutomationActInput,
     success: Schema.Union([
+      Schema.Struct({ ...PreviewAutomationActResult.fields, ...presentationFields }),
       Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...presentationFields }),
       PreviewActionResult,
     ]),
     failure: PreviewToolFailure,
     dependencies,
   }).annotate(Tool.Title, "Act in preview page"),
+);
+
+const PreviewBatchTool = browserTool(
+  Tool.make("preview_batch", {
+    description:
+      "Execute a short ordered sequence of local browser steps (`click`, `type`, `waitFor`, `select`, `press`, `scroll`, `hover`, `drag`, `upload`, `navigate`, `snapshot`, `webmcp`) in one round-trip. Use `aria-ref=<ref>` or Playwright semantic locators (such as `role=button[name=\x27Save\x27]`) so multi-step flows complete without separate tool turns. Stops on the first error by default (`stopOnError=true`), enforces a shared `timeoutMs` (default 30000), and returns one final diff or filtered snapshot (`readAfter`, optional `filter`).",
+    parameters: PreviewAutomationBatchInput,
+    success: Schema.Struct({ ...PreviewAutomationBatchResult.fields, ...presentationFields }),
+    failure: PreviewToolFailure,
+    dependencies,
+  }).annotate(Tool.Title, "Run browser batch"),
+);
+
+const PreviewWebMcpListTool = readonlyBrowserTool(
+  Tool.make("preview_webmcp_list", {
+    description:
+      "Discover WebMCP tools exposed by the current page (`document.modelContext`, `navigator.modelContext`, and declarative `<form toolname>` elements). Prefer calling discovered WebMCP tools via `preview_webmcp_call` over multi-click DOM navigation.",
+    parameters: PreviewAutomationWebMcpListInput,
+    success: PreviewAutomationWebMcpListResult,
+    failure: PreviewToolFailure,
+    dependencies,
+  }).annotate(Tool.Title, "List WebMCP page tools"),
+);
+
+const PreviewWebMcpCallTool = browserTool(
+  Tool.make("preview_webmcp_call", {
+    description:
+      "Invoke a WebMCP tool discovered on the chosen tab in one round-trip with JSON `arguments`. Returns the redacted JSON result (up to 64 KB). Pass `returnChanges=true` to include a diff of visible page changes.",
+    parameters: PreviewAutomationWebMcpCallInput,
+    success: Schema.Struct({ ...PreviewAutomationWebMcpCallResult.fields, ...presentationFields }),
+    failure: PreviewToolFailure,
+    dependencies,
+  }).annotate(Tool.Title, "Call WebMCP page tool"),
 );
 
 /** Wrap non-objects: MCP requires object structuredContent, and Claude Code rejects invalid results entirely. */
@@ -243,6 +289,9 @@ export const PreviewToolkit = Toolkit.make(
   PreviewSetAppearanceTool,
   PreviewSnapshotTool,
   PreviewActTool,
+  PreviewBatchTool,
+  PreviewWebMcpListTool,
+  PreviewWebMcpCallTool,
   PreviewEvaluateTool,
   PreviewWaitForTool,
   PreviewRecordingStartTool,
@@ -257,6 +306,9 @@ export const PreviewStandardToolkit = Toolkit.make(
   PreviewResizeTool,
   PreviewSetAppearanceTool,
   PreviewActTool,
+  PreviewBatchTool,
+  PreviewWebMcpListTool,
+  PreviewWebMcpCallTool,
   PreviewEvaluateTool,
   PreviewWaitForTool,
   PreviewRecordingStartTool,
