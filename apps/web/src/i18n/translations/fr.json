@@ -17537,7 +17537,6 @@
   "a8db80235fa5f820": "Rétablir la valeur par défaut des exécutions ignorées conservées",
   "b02798098387a77e": "Exécutions ignorées conservées",
   "bb45f1f3e73b1a88": "Mixte",
-  "1fdf38562bbcf86e": "Affiche un prochain message suggéré dans la zone de saisie vide après un tour Claude ou Codex. Tab l’utilise. Chaque suggestion est une requête en cache supplémentaire sur votre forfait. Nécessite Codex 0.165+. Les fils Claude se mettent à jour au redémarrage.",
   "ab8c13ed56c1c28b": "Suggérer le prochain prompt",
   "4674823505f89562": "Les agents accèdent aux serveurs MCP HTTP via T3 Code, qui s'y connecte et garde la connexion hors de la configuration de l'agent. Les serveurs connectés ailleurs se reconnectent ici. Les fils ouverts basculent au redémarrage de leur agent.",
   "889c35cc22f62748": "Passerelle MCP",
@@ -23363,5 +23362,19 @@
   "104f8478911a6be7": ["Add ", ["count"], " to draft"],
   "4639226f223a5537": "Add skills to draft",
   "e533a69180a2b268": "Learn locally",
-  "00bf05f8d011afbc": "Clear history"
+  "00bf05f8d011afbc": "Clear history",
+  "18e5707fbb0bbd10": "Impossible de copier la capture d’écran",
+  "4169042cab7b92ca": "Proposer le prochain message dans le champ vide après une réponse. Appuyez sur Tab pour l’accepter. Claude et Codex (0.165 ou version ultérieure) utilisent des requêtes natives en cache. Les fils Claude sont mis à jour au redémarrage. Les autres fournisseurs comme Antigravity utilisent le modèle de génération de texte.",
+  "1ab673a0ed313801": "Limite hebdomadaire",
+  "a945a6b908426a80": "Limite atteinte",
+  "fa8b82a342f63f95": "Actuel",
+  "7b9fe31e8f42cba7": "Habituel",
+  "bd5324bc98d86ec6": "Budget",
+  "f6337573fed0b99a": "Jusqu’au renouvellement",
+  "a1145e6fe2e52312": [["amount"], "%/jour"],
+  "b88cdfb15a9d8187": [["amount"], "%/h"],
+  "5d82e0e0e31f00f1": "Rythme · Bilan sur 14 jours",
+  "a57636c7cc54850c": "Actuel utilise les 15 à 35 dernières minutes et Habituel au moins deux heures observées. Le budget répartit le solde jusqu’au renouvellement. Un tiret indique un manque de données récentes.",
+  "4118a0d4827ef812": "Prévisions correctes d’épuisement ou de maintien du solde, environ 30 minutes avant le résultat observé. Seules les limites correctement prévues comptent pour l’erreur de temps.",
+  "52d1acaa6af318be": "Erreur moyenne"
 }

@@ -195,7 +195,7 @@ function PoolWindowCard(props: {
           )}
           <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 6 }}>
             <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
-              {`${usageLimitDisplayPercent(pool.remainingPercent, showUsed)}%`}
+              {`${showUsed ? pool.usedPercent : pool.remainingPercent}%`}
             </Text>
             <Text fontSize={14} color={theme.secondary}>
               {showUsed
@@ -226,12 +226,15 @@ function PoolWindowCard(props: {
             return <View key={member.account.key} layout={{ flex: 1, height: 28 }} />;
           }
           const { account, window } = member;
-          const remaining = remainingPercent(window);
+          const remaining = remainingPercent(
+            showUsed && member.weeklyBlock ? member.weeklyBlock.reported : window,
+          );
           const displayed = usageLimitDisplayPercent(remaining, showUsed);
           const color = normalizeProviderAccentColor(account.accentColor) ?? props.color;
-          const refillPercent = window.resetsAt
-            ? Math.min(100 - remaining, member.refillPercent)
-            : 0;
+          const refillPercent =
+            !member.weeklyBlock && window.resetsAt
+              ? Math.min(100 - remaining, member.refillPercent)
+              : 0;
           const timeLeft = paceRemainingPercent(window, now);
           return (
             <Pressable
@@ -282,7 +285,8 @@ function PoolWindowCard(props: {
         })}
       </View>
       <View>
-        {pool.columns.map(({ account, window }, index) => {
+        {pool.columns.map((member, index) => {
+          const { account, window } = member;
           if (!window) return null;
           const color = normalizeProviderAccentColor(account.accentColor) ?? props.color;
           const credits = account.limits.resetCredits?.availableCount ?? 0;
@@ -320,7 +324,7 @@ function PoolWindowCard(props: {
                 {accountName(account, m)}
               </Text>
               <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                {`${usageLimitDisplayPercent(remainingPercent(window), showUsed)}%`}
+                {`${member.weeklyBlock ? "🔒 " : ""}${usageLimitDisplayPercent(remainingPercent(showUsed && member.weeklyBlock ? member.weeklyBlock.reported : window), showUsed)}%`}
               </Text>
               {reset ? (
                 <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>

@@ -522,6 +522,10 @@ export function unshownFailedHubAccounts(
 }
 
 export interface LimitPoolMember {
+  readonly weeklyBlock?: {
+    readonly reported: ServerProviderUsageWindow;
+    readonly weekly: ServerProviderUsageWindow;
+  };
   readonly account: LimitAccount;
   readonly window: ServerProviderUsageWindow;
   readonly refillPercent: number;
@@ -710,26 +714,38 @@ function poolKey(driver: ServerProvider["driver"], window: ServerProviderUsageWi
   return driver === "codex" ? window.kind : `${window.kind}:${window.id}`;
 }
 
-function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, now: number) {
+function poolMember(
+  account: LimitAccount,
+  reported: ServerProviderUsageWindow,
+  now: number,
+): LimitPoolMember {
+  const cutoff = Math.max(now, Date.parse(account.limits.checkedAt));
   const spentWeekly =
     reported.kind === "session"
       ? account.limits.windows.find(
           (window) =>
             window.usedPercent >= 100 &&
+            (resetMillis(window) ?? Infinity) > cutoff &&
             (account.driver === "claudeAgent"
               ? window.id === "seven_day"
-              : account.driver === "codex" && window.kind === "weekly"),
+              : account.driver === "antigravity"
+                ? reported.id.endsWith("-5h") &&
+                  window.kind === "weekly" &&
+                  window.id === reported.id.slice(0, -3) + "-weekly"
+                : account.driver === "codex" && window.kind === "weekly"),
         )
       : undefined;
   if (!spentWeekly) return { account, window: reported, refillPercent: reported.usedPercent };
 
   const weeklyReset = resetMillis(spentWeekly);
   const sessionReset = resetMillis(reported);
-  const cutoff = Math.max(now, Date.parse(account.limits.checkedAt));
   let resetsAt: string | undefined;
   let refillPercent = 0;
-  // A stale or missing clock cannot tell us when blocked quota becomes usable.
-  if (
+  // An untouched session can have no clock until its first request.
+  if (weeklyReset !== null && reported.usedPercent === 0) {
+    resetsAt = spentWeekly.resetsAt;
+    refillPercent = 100;
+  } else if (
     weeklyReset !== null &&
     sessionReset !== null &&
     weeklyReset > cutoff &&
@@ -748,6 +764,7 @@ function poolMember(account: LimitAccount, reported: ServerProviderUsageWindow, 
   }
   return {
     account,
+    weeklyBlock: { reported, weekly: spentWeekly },
     // Suppression is not session spending, so it has no session pace clock.
     window: { ...reported, usedPercent: 100, resetsAt, windowDurationMins: undefined },
     refillPercent,
@@ -834,7 +851,15 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       columns: accounts.map(
         (account) => memberByAccount.get(account.key) ?? { account, window: null },
       ),
-      usedPercent: Math.round(usedPercent),
+      usedPercent: members.some((m) => m.weeklyBlock)
+        ? Math.round(
+            compensatedSum(
+              members
+                .map((m) => (m.weeklyBlock?.reported ?? m.window).usedPercent * weightOf.get(m)!)
+                .sort((a, b) => a - b),
+            ) / totalWeight,
+          )
+        : Math.round(usedPercent),
       remainingPercent: Math.round(100 - usedPercent),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
       paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),

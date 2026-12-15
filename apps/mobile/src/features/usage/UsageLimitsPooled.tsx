@@ -227,7 +227,7 @@ function PoolWindowCard({
               {showUsed ? (
                 <T>
                   <Text className="text-3xl font-t3-bold tabular-nums text-foreground">
-                    <Var>{usageLimitDisplayPercent(pool.remainingPercent, true)}</Var>%
+                    <Var>{pool.usedPercent}</Var>%
                   </Text>{" "}
                   used
                 </T>
@@ -268,7 +268,9 @@ function PoolWindowCard({
             />
           );
         const { account, window } = member;
-        const remaining = remainingPercent(window);
+        const remaining = remainingPercent(
+          showUsed && member.weeklyBlock ? member.weeklyBlock.reported : window,
+        );
         const used = usageLimitDisplayPercent(remaining, true);
         const timeLeft = paceRemainingPercent(window, now);
         const credits = account.limits.resetCredits?.availableCount ?? 0;
@@ -296,9 +298,9 @@ function PoolWindowCard({
               <View className="absolute inset-0 rounded-md bg-subtle" />
               <View className="absolute inset-0 overflow-hidden rounded-md">
                 <AccountSegment
-                  remaining={remainingPercent(window)}
+                  remaining={remaining}
                   color={normalizeProviderAccentColor(account.accentColor) ?? color}
-                  refillPercent={window.resetsAt ? member.refillPercent : 0}
+                  refillPercent={!member.weeklyBlock && window.resetsAt ? member.refillPercent : 0}
                 />
               </View>
             </PaceGap>
@@ -318,7 +320,8 @@ function PoolWindowCard({
                     </Text>
                   )}
                   <Text className="text-sm font-t3-bold tabular-nums text-foreground">
-                    {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
+                    {member.weeklyBlock ? "🔒 " : ""}
+                    {usageLimitDisplayPercent(remaining, showUsed)}%
                   </Text>
                 </View>
                 {inlineReset && (resetsIn || credits) ? (
@@ -366,10 +369,13 @@ function PoolWindowCard({
   );
   const legend = (
     <View>
-      {pool.columns.map(({ account, window }, index) => {
+      {pool.columns.map((member, index) => {
+        const { account, window } = member;
         if (!window) return null;
         const segmentColor = normalizeProviderAccentColor(account.accentColor) ?? color;
-        const remaining = remainingPercent(window);
+        const remaining = remainingPercent(
+          showUsed && member.weeklyBlock ? member.weeklyBlock.reported : window,
+        );
         const used = usageLimitDisplayPercent(remaining, true);
         const credits = account.limits.resetCredits?.availableCount ?? 0;
         const reset = resetLabels(window, now, m);
@@ -440,7 +446,8 @@ function PoolWindowCard({
               {accountName(account, m)}
             </Text>
             <Text className="text-sm font-t3-medium tabular-nums text-foreground">
-              {usageLimitDisplayPercent(remainingPercent(window), showUsed)}%
+              {member.weeklyBlock ? "🔒 " : ""}
+              {usageLimitDisplayPercent(remaining, showUsed)}%
             </Text>
             <View className="flex-row items-center gap-1">
               {resetsIn ? (

@@ -17445,7 +17445,6 @@
   "a8db80235fa5f820": "Restablecer las ejecuciones omitidas conservadas al valor predeterminado",
   "b02798098387a77e": "Ejecuciones omitidas conservadas",
   "bb45f1f3e73b1a88": "Mixto",
-  "1fdf38562bbcf86e": "Muestra un mensaje siguiente previsto en el cuadro de mensaje vacío tras un turno de Claude o Codex. Tab lo usa. Cada uno es una solicitud extra en caché de tu plan. Requiere Codex 0.165+. Los hilos de Claude se actualizan al reiniciar.",
   "ab8c13ed56c1c28b": "Sugerir el siguiente prompt",
   "4674823505f89562": "Los agentes acceden a los servidores MCP HTTP a través de T3 Code, que inicia sesión en ellos y mantiene la sesión fuera de la configuración del agente. Los servidores con sesión iniciada en otro lugar vuelven a iniciarla aquí. Los hilos abiertos cambian cuando su agente se reinicia.",
   "889c35cc22f62748": "Pasarela MCP",
@@ -23256,5 +23255,19 @@
   "104f8478911a6be7": ["Add ", ["count"], " to draft"],
   "4639226f223a5537": "Add skills to draft",
   "e533a69180a2b268": "Learn locally",
-  "00bf05f8d011afbc": "Clear history"
+  "00bf05f8d011afbc": "Clear history",
+  "18e5707fbb0bbd10": "No se pudo copiar la captura de pantalla",
+  "4169042cab7b92ca": "Muestra una sugerencia en el cuadro vacío al terminar el turno. Pulsa Tab para aceptarla. Claude y Codex (0.165 o posterior) usan solicitudes nativas en caché. Los chats de Claude se actualizan al reiniciar. Otros proveedores como Antigravity usan el modelo de generación de texto.",
+  "1ab673a0ed313801": "Límite semanal",
+  "a945a6b908426a80": "Límite alcanzado",
+  "fa8b82a342f63f95": "Actual",
+  "7b9fe31e8f42cba7": "Habitual",
+  "bd5324bc98d86ec6": "Presupuesto",
+  "f6337573fed0b99a": "Hasta el reinicio",
+  "a1145e6fe2e52312": [["amount"], "%/día"],
+  "b88cdfb15a9d8187": [["amount"], "%/h"],
+  "5d82e0e0e31f00f1": "Ritmo · Últimos 14 días",
+  "a57636c7cc54850c": "Actual usa los últimos 15–35 minutos. Habitual usa al menos dos horas observadas. El presupuesto reparte el saldo hasta el reinicio. Un guion indica que faltan datos recientes.",
+  "4118a0d4827ef812": "Aciertos sobre si se agotaría el saldo antes del reinicio, unos 30 minutos antes del resultado observado. El error de tiempo solo incluye los límites previstos correctamente.",
+  "52d1acaa6af318be": "Error medio"
 }

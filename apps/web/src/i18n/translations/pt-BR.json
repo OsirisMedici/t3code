@@ -17488,7 +17488,6 @@
   "a8db80235fa5f820": "Redefinir execuções ignoradas mantidas para o padrão",
   "b02798098387a77e": "Execuções ignoradas mantidas",
   "bb45f1f3e73b1a88": "Misto",
-  "1fdf38562bbcf86e": "Mostra uma próxima mensagem prevista no editor vazio após um turno do Claude ou do Codex. Tab a usa. Cada uma é uma requisição extra em cache no seu plano. Requer Codex 0.165+. As threads do Claude são atualizadas ao reiniciar.",
   "ab8c13ed56c1c28b": "Sugerir próximo prompt",
   "4674823505f89562": "Os agentes acessam servidores MCP HTTP pelo T3 Code, que faz o login neles e mantém o login fora da configuração do agente. Servidores conectados em outro lugar fazem login de novo aqui. Threads abertas mudam quando o agente reinicia.",
   "889c35cc22f62748": "Gateway MCP",
@@ -23264,5 +23263,19 @@
   "104f8478911a6be7": ["Add ", ["count"], " to draft"],
   "4639226f223a5537": "Add skills to draft",
   "e533a69180a2b268": "Learn locally",
-  "00bf05f8d011afbc": "Clear history"
+  "00bf05f8d011afbc": "Clear history",
+  "18e5707fbb0bbd10": "Não foi possível copiar a captura de tela",
+  "4169042cab7b92ca": "Sugere a próxima mensagem no campo vazio ao fim do turno. Pressione Tab para aceitar. Claude e Codex (0.165 ou superior) usam solicitações nativas em cache. As conversas do Claude são atualizadas ao reiniciar. Outros provedores, como Antigravity, usam o modelo de geração de texto.",
+  "1ab673a0ed313801": "Limite semanal",
+  "a945a6b908426a80": "Limite atingido",
+  "fa8b82a342f63f95": "Atual",
+  "7b9fe31e8f42cba7": "Habitual",
+  "bd5324bc98d86ec6": "Orçamento",
+  "f6337573fed0b99a": "Até reiniciar",
+  "a1145e6fe2e52312": [["amount"], "%/dia"],
+  "b88cdfb15a9d8187": [["amount"], "%/h"],
+  "5d82e0e0e31f00f1": "Ritmo · Últimos 14 dias",
+  "a57636c7cc54850c": "Atual usa os últimos 15–35 minutos. Habitual usa pelo menos duas horas observadas. O orçamento distribui o saldo até a renovação. Um traço indica falta de dados recentes.",
+  "4118a0d4827ef812": "Acertos sobre o esgotamento antes da renovação, cerca de 30 minutos antes do resultado observado. O erro de tempo considera apenas esgotamentos previstos corretamente.",
+  "52d1acaa6af318be": "Erro médio"
 }
