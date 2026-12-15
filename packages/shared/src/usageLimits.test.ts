@@ -1036,6 +1036,33 @@ describe("pooled account columns", () => {
     },
   );
 
+  it("counts only usable Antigravity sessions per account and family, keeping reported spend", () => {
+    const reset = "2026-09-05T12:00:00.000Z";
+    const accounts = ["3rd", "Osiris", "Scale"].map((key, i) => ({
+      ...account(key, [
+        { ...window, id: "gemini-5h", usedPercent: i ? 0 : 3, resetsAt: undefined },
+        { ...weekly, id: "gemini-weekly", usedPercent: i ? 100 : 29, resetsAt: reset },
+        { ...window, id: "3p-5h", usedPercent: 44 },
+        { ...weekly, id: "3p-weekly", usedPercent: i ? 72 : 100, resetsAt: reset },
+      ]),
+      driver: ProviderDriverKind.make("antigravity"),
+    }));
+    const pools = (at: number) => collectLimitPools(accounts, at)[0]!.windows;
+    const gemini = pools(now).find((row) => row.id === "gemini-5h")!;
+    expect(gemini).toMatchObject({ remainingPercent: 32, usedPercent: 1 });
+    expect(gemini.resets.map((r) => r.restoresPercent)).toEqual([33, 33]);
+    expect(
+      gemini.members
+        .filter((m) => m.weeklyBlock)
+        .map((m) => m.account.key)
+        .sort(),
+    ).toEqual(["Osiris", "Scale"]);
+    expect(pools(now).find((row) => row.id === "3p-5h")?.remainingPercent).toBe(37);
+    expect(pools(Date.parse(reset)).find((row) => row.id === "gemini-5h")?.remainingPercent).toBe(
+      99,
+    );
+  });
+
   it("excludes weekly-blocked sessions from the pool without changing snapshots or model allowances", () => {
     const blocked = account("blocked", [
       window,
