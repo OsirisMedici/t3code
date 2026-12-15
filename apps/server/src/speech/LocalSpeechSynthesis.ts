@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - worker parallelism comes from the host's CPU count.
 import * as NodeOS from "node:os";
 import {
+  clampProviderSpeechSpeed,
   SpeechSynthesisError,
   WORD_TIMING_MODEL_ID,
   type SpeechSynthesisCatalog,
@@ -1835,7 +1836,9 @@ const make = Effect.gen(function* () {
               : voicePath
                 ? { voice_embedding_file: voicePath }
                 : definition.voiceOption !== false && { voice_id: voice.id }),
-            ...(definition.appliesSpeed ? { speed: String(request.speed) } : {}),
+            ...(definition.appliesSpeed
+              ? { speed: String(clampProviderSpeechSpeed(request.speed)) }
+              : {}),
           },
           ...(voice.clip && voicePath ? { voiceClip: voicePath } : {}),
         },

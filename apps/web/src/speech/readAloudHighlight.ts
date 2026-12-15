@@ -1,4 +1,5 @@
 import type { ReadAloudHighlight } from "@t3tools/client-runtime/read-aloud";
+import type { ReadAloudSettings } from "@t3tools/contracts";
 import { fileLinkLabelParts } from "@t3tools/shared/fileLinks";
 import {
   readAloudFileParts,
@@ -14,6 +15,8 @@ const WORD_HIGHLIGHT = "t3-read-aloud-word";
 const HOVER_HIGHLIGHT = "t3-read-aloud-hover";
 /** On the root while a reply is read aloud; the `::highlight` rules match only under it. */
 const HIGHLIGHT_MARKER = "data-read-aloud-highlights";
+/** On the root while click-to-read block picking is armed. */
+const PICK_MODE_MARKER = "data-read-aloud-pick-mode";
 /** Text a listener never hears: controls, icons, labels the UI adds, and math markup. */
 const UNSPOKEN_SELECTOR =
   "svg, button, [role=button], [data-thread-find-ignore], [aria-hidden=true], .katex";
@@ -28,6 +31,7 @@ const HOVER_HOLD_MS = 1_500;
 const FOLLOW_BAND = { top: 0.2, bottom: 0.8, target: 0.4 };
 /** The elements read aloud as one block each; matches `rehypeSpeechOffsets`. */
 const SPEECH_BLOCK_SELECTOR = "p, li, h1, h2, h3, h4, h5, h6, tr, pre";
+const SPEECH_PROSE_BLOCK_SELECTOR = "p, li, h1, h2, h3, h4, h5, h6, tr";
 /** Elements that keep their own clicks: links, controls, code blocks, and math. */
 const INTERACTIVE_SELECTOR =
   "a, button, input, textarea, select, summary, label, pre, [role=button], [role=link], [contenteditable=true], .katex";
@@ -55,8 +59,38 @@ let readingRange: Range | null = null;
 let away: "above" | "below" | null = null;
 let tinted: HTMLElement[] = [];
 const awayListeners = new Set<() => void>();
+let pickMode = false;
+const pickModeListeners = new Set<() => void>();
+let activeBlockElement: HTMLElement | null = null;
 // One per mounted timeline; each reveals only replies in its own thread.
 const revealers = new Set<(id: string) => boolean>();
+
+/** Whether click-to-read block selection mode is currently armed. */
+export const readAloudPickMode = () => pickMode;
+
+export function setReadAloudPickMode(next: boolean) {
+  if (next === pickMode) return;
+  pickMode = next;
+  if (typeof document !== "undefined") {
+    document.documentElement.toggleAttribute(PICK_MODE_MARKER, next);
+  }
+  for (const listener of pickModeListeners) listener();
+}
+
+export function toggleReadAloudPickMode() {
+  setReadAloudPickMode(!pickMode);
+}
+
+export function subscribeReadAloudPickMode(listener: () => void) {
+  pickModeListeners.add(listener);
+  return () => {
+    pickModeListeners.delete(listener);
+  };
+}
+
+/** The DOM block element currently highlighted by read aloud, if mounted. */
+export const getActiveReadAloudBlockElement = () =>
+  activeBlockElement?.isConnected ? activeBlockElement : null;
 
 function setAway(next: typeof away) {
   if (next === away) return;
@@ -181,6 +215,7 @@ function paint() {
     readingId = null;
     alignedBlock = null;
     readingRange = null;
+    activeBlockElement = null;
     highlights.hover.clear();
     watchScroller(null);
     measureAway();
@@ -192,6 +227,7 @@ function paint() {
   }
   const root = roots.get(highlight.id);
   const block = root?.isConnected ? blockElement(root, highlight) : null;
+  activeBlockElement = block;
   // A word spoken for a formula has no cue: the formula is tinted as one word.
   const formula =
     root?.isConnected && !highlight.word.cue
@@ -414,6 +450,86 @@ export function jumpReadAloudOnClick(id: string, markdown: string, event: MouseE
   const block = target.closest<HTMLElement>(SPEECH_BLOCK_SELECTOR);
   const from = block ? readAloudSourceAt(id, markdown, block, 0) : null;
   return from === null ? null : readAloudController.jump(id, from);
+}
+
+/** Leaf readable blocks inside `root` in document order. */
+function readableBlocks(root: HTMLElement, skipCodeBlocks: boolean) {
+  const selector = skipCodeBlocks ? SPEECH_PROSE_BLOCK_SELECTOR : SPEECH_BLOCK_SELECTOR;
+  return [...root.querySelectorAll<HTMLElement>(selector)].filter(
+    (element) =>
+      !element.querySelector(selector) &&
+      !element.closest(UNSPOKEN_SELECTOR) &&
+      (!skipCodeBlocks || !element.closest("pre")) &&
+      spokenText(element).value.trim().length > 0,
+  );
+}
+
+/** Finds the readable block under `target` inside `root`, skipping interactive controls. */
+export function readableBlockFromTarget(
+  root: HTMLElement,
+  target: EventTarget | null,
+  skipCodeBlocks: boolean,
+): HTMLElement | null {
+  if (!(target instanceof Element) || !root.contains(target)) return null;
+  if (target.closest(INTERACTIVE_SELECTOR) || target.closest(UNSPOKEN_SELECTOR)) return null;
+  const selector = skipCodeBlocks ? SPEECH_PROSE_BLOCK_SELECTOR : SPEECH_BLOCK_SELECTOR;
+  const candidate = target.closest<HTMLElement>(selector);
+  if (!candidate || !root.contains(candidate)) return null;
+  if (skipCodeBlocks && candidate.closest("pre")) return null;
+  // Walk to an inner leaf block if the pointer landed on a wrapper list item.
+  const nested = candidate.querySelector<HTMLElement>(selector);
+  const block = nested && nested.contains(target) ? nested : candidate;
+  if (spokenText(block).value.trim().length === 0) return null;
+  return block;
+}
+
+/** Starts (or seeks) reading message `id` from the start of `block`. */
+export function readAloudFromBlock(
+  id: string,
+  markdown: string,
+  settings: ReadAloudSettings,
+  block: HTMLElement,
+) {
+  const from = readAloudSourceAt(id, markdown, block, 0);
+  if (readAloudController.isReading(id) && from !== null) {
+    return readAloudController.seek(id, from);
+  }
+  return from === null
+    ? readAloudController.start(id, markdown, settings)
+    : readAloudController.start(id, markdown, settings, from, true);
+}
+
+/** Moves reading forward or backward by one readable block in the active reply. */
+export function stepReadAloudBlock(direction: -1 | 1, skipCodeBlocks: boolean) {
+  const snapshot = readAloudController.getSnapshot();
+  const id = snapshot.id;
+  if (!id || !readAloudController.isReading(id)) return null;
+  const root = roots.get(id);
+  const markdown = readAloudController.getReadingMarkdown(id);
+  if (!root?.isConnected || markdown === undefined) return null;
+  const blocks = readableBlocks(root, skipCodeBlocks);
+  if (blocks.length === 0) return null;
+  const current =
+    (activeBlockElement && root.contains(activeBlockElement) ? activeBlockElement : null) ??
+    (readingRange?.startContainer
+      ? ((readingRange.startContainer instanceof Element
+          ? readingRange.startContainer
+          : readingRange.startContainer.parentElement
+        )?.closest<HTMLElement>(
+          skipCodeBlocks ? SPEECH_PROSE_BLOCK_SELECTOR : SPEECH_BLOCK_SELECTOR,
+        ) ?? null)
+      : null);
+  const currentIndex = current ? blocks.indexOf(current) : -1;
+  const nextIndex =
+    currentIndex === -1
+      ? direction > 0
+        ? 0
+        : blocks.length - 1
+      : Math.max(0, Math.min(blocks.length - 1, currentIndex + direction));
+  const target = blocks[nextIndex];
+  if (!target || nextIndex === currentIndex) return null;
+  const from = readAloudSourceAt(id, markdown, target, 0);
+  return from === null ? null : readAloudController.seek(id, from);
 }
 
 /** The text cues are searched in, and the stretch of a text node behind each piece of it. */

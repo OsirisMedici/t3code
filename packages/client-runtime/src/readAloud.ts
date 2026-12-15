@@ -1,4 +1,5 @@
 import {
+  clampProviderSpeechSpeed,
   SPEECH_SYNTHESIS_MAX_TEXT,
   speechSpeedAppliedByProvider,
   type EnvironmentId,
@@ -299,12 +300,13 @@ export function createEnvironmentReadAloud(options: {
       signal.throwIfAborted();
       if (catalog.error) throw new Error(catalog.error);
       const model = settings.model || catalog.defaultModel;
+      const providerSpeed = clampProviderSpeechSpeed(settings.speed);
       const { url, token } = await options.run(
         startSpeechSynthesis(prepared, provider, {
           text,
           model,
           voice: settings.voice,
-          speed: settings.speed,
+          speed: providerSpeed,
           language: settings.language,
           ...(from === undefined ? {} : { from }),
         }),
@@ -312,7 +314,7 @@ export function createEnvironmentReadAloud(options: {
       );
       signal.throwIfAborted();
       // Audio a provider already sped up plays at 1×; later speed changes are relative to it.
-      const synthesizedSpeed = speechSpeedAppliedByProvider(catalog, model) ? settings.speed : 1;
+      const synthesizedSpeed = speechSpeedAppliedByProvider(catalog, model) ? providerSpeed : 1;
       return {
         url,
         rate: (speed: number) => speed / synthesizedSpeed,
@@ -685,6 +687,22 @@ export function createReadAloudController(
       const from = speech.sources.slice(spokenAt).find((source) => source >= 0);
       return from === undefined
         ? null
+        : start(current.id, current.markdown, reading.settings, from, true, true);
+    },
+    /** Switches the speaking voice mid-reading from the current spoken word. */
+    setVoice(voice: string) {
+      if (!reading) return null;
+      const current = reading;
+      if (current.settings.voice === voice) return Promise.resolve();
+      reading = { ...current, settings: { ...current.settings, voice } };
+      const speech = readAloudSpeech(
+        current.markdown,
+        current.settings.skipCodeBlocks,
+        current.words,
+      );
+      const from = speech.sources.slice(spokenAt).find((source) => source >= 0);
+      return from === undefined
+        ? start(current.id, current.markdown, reading.settings, undefined, false, true)
         : start(current.id, current.markdown, reading.settings, from, true, true);
     },
     /** How loud the reply being read is, from 0 to 1, while it plays. */

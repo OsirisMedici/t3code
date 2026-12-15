@@ -212,6 +212,10 @@ export interface ComposerPromptEditorProps {
   placeholder: string;
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
+  /** Clicking the placeholder text or suffix runs this action (e.g. accepting a prompt suggestion). */
+  onPlaceholderClick?: (() => void) | undefined;
+  /** Accessible label for the interactive placeholder button when `onPlaceholderClick` is set. */
+  placeholderActionLabel?: string | undefined;
   ariaLabel?: string | undefined;
   suggestionListId?: string | undefined;
   activeSuggestionId?: string | undefined;
@@ -1255,6 +1259,8 @@ function ComposerPromptEditorTiptapInner(
     className,
     placeholderClassName,
     placeholderSuffix,
+    onPlaceholderClick,
+    placeholderActionLabel,
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
@@ -2461,8 +2467,27 @@ function ComposerPromptEditorTiptapInner(
                   placeholderClassName,
                 )}
               >
-                {placeholder}
-                {placeholderSuffix}
+                {onPlaceholderClick ? (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    aria-label={placeholderActionLabel}
+                    className="pointer-events-auto relative inline cursor-pointer rounded text-start transition-colors hover:text-foreground/80 pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      onPlaceholderClick();
+                      editor?.commands.focus("end");
+                    }}
+                  >
+                    {placeholder}
+                    {placeholderSuffix}
+                  </button>
+                ) : (
+                  <>
+                    {placeholder}
+                    {placeholderSuffix}
+                  </>
+                )}
               </div>
             ) : null}
           </div>

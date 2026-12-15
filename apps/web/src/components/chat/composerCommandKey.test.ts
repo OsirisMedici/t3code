@@ -80,13 +80,26 @@ function keyEvent(key: string, shiftKey: boolean) {
 }
 
 describe.each([false, true])("prompt suggestion keys (rich text: %s)", (richText) => {
-  it.each(["Tab", "ArrowRight"])("accepts the suggestion with plain %s", (key) => {
+  it.each(["Tab", "ArrowRight", "Enter"])("accepts the suggestion with plain %s", (key) => {
     const { input, applyPromptReplacement, submitComposer } = setup("", richText);
     const onKey = composerCommandKeyHandler({ ...input, promptSuggestion: "Run the checks" });
 
     expect(onKey(key, keyEvent(key, false))).toBe(true);
     expect(applyPromptReplacement).toHaveBeenCalledWith(0, 0, "Run the checks");
     expect(submitComposer).not.toHaveBeenCalled();
+  });
+
+  it("sends on a second Return once the suggestion fills the composer", () => {
+    const { input, applyPromptReplacement, submitComposer } = setup("", richText);
+    const onKey = composerCommandKeyHandler({ ...input, promptSuggestion: "Run the checks" });
+
+    expect(onKey("Enter", keyEvent("Enter", false))).toBe(true);
+    expect(applyPromptReplacement).toHaveBeenCalledWith(0, 0, "Run the checks");
+    expect(submitComposer).not.toHaveBeenCalled();
+
+    input.promptRef.current = "Run the checks";
+    expect(onKey("Enter", keyEvent("Enter", false))).toBe(true);
+    expect(submitComposer).toHaveBeenCalledTimes(1);
   });
 
   it("leaves right arrow navigation and composition to the editor", () => {

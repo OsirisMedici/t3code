@@ -1,19 +1,25 @@
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
+import { readAloudController } from "../../speech/readAloud";
 import {
   clearReadAloudHover,
+  getActiveReadAloudBlockElement,
   hoverReadAloudWord,
   jumpReadAloudOnClick,
+  readableBlockFromTarget,
+  readAloudFromBlock,
   readAloudHighlightRoot,
+  readAloudPickMode,
 } from "../../speech/readAloudHighlight";
+import { useClientSettings } from "../../hooks/useSettings";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { use, useState } from "react";
+import { use, useRef, useState, useSyncExternalStore } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import { GitForkIcon, PauseIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -35,6 +41,11 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const readAloudSettings = useClientSettings((settings) => settings.readAloud);
+  const readAloudState = useSyncExternalStore(
+    readAloudController.subscribe,
+    readAloudController.getSnapshot,
+  );
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
     row.message.streaming ? ctx.threadRef : null,
@@ -42,21 +53,127 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
+  const canReadAloud =
+    readAloudSettings.provider !== "off" && !row.message.streaming && text.trim().length > 0;
   const messageText =
     !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
       : text;
 
+  const rowContainerRef = useRef<HTMLDivElement | null>(null);
+  const contentContainerRef = useRef<HTMLDivElement | null>(null);
+  const [hoveredBlock, setHoveredBlock] = useState<{
+    readonly element: HTMLElement;
+    readonly top: number;
+  } | null>(null);
+
+  const hoveredBlockIsPlaying =
+    hoveredBlock !== null &&
+    readAloudState.id === readAloudId &&
+    readAloudState.status === "playing" &&
+    getActiveReadAloudBlockElement() === hoveredBlock.element;
+
+  const attachReadAloudRoot = (element: HTMLDivElement | null) => {
+    contentContainerRef.current = element;
+    return readAloudHighlightRoot(readAloudId)(element);
+  };
+
+  const handleRowMouseMove = (event: React.MouseEvent<HTMLDivElement>) => {
+    hoverReadAloudWord(readAloudId, event.nativeEvent);
+    if (!canReadAloud) {
+      if (hoveredBlock !== null) setHoveredBlock(null);
+      return;
+    }
+    const content = contentContainerRef.current;
+    const container = rowContainerRef.current;
+    if (!content || !container) return;
+    const block = readableBlockFromTarget(content, event.target, readAloudSettings.skipCodeBlocks);
+    if (!block) return;
+    const top = Math.max(
+      0,
+      Math.round(block.getBoundingClientRect().top - container.getBoundingClientRect().top + 1),
+    );
+    if (hoveredBlock?.element === block && Math.abs(hoveredBlock.top - top) < 2) return;
+    setHoveredBlock({ element: block, top });
+  };
+
+  const handleGutterPlayClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (!hoveredBlock) return;
+    if (hoveredBlockIsPlaying) {
+      readAloudController.pause();
+      return;
+    }
+    const pending = readAloudFromBlock(readAloudId, text, readAloudSettings, hoveredBlock.element);
+    if (pending)
+      void pending.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
+  };
+
   return (
     <>
-      <div className="relative min-w-0 px-1 py-0.5">
+      <div
+        ref={rowContainerRef}
+        className="relative min-w-0 px-1 py-0.5"
+        onMouseLeave={() => {
+          clearReadAloudHover(readAloudId);
+          setHoveredBlock(null);
+        }}
+      >
+        {canReadAloud && hoveredBlock ? (
+          <button
+            type="button"
+            aria-label={
+              hoveredBlockIsPlaying ? gt`Pause paragraph` : gt`Read aloud from this paragraph`
+            }
+            data-testid="read-aloud-gutter-play"
+            style={{ top: hoveredBlock.top }}
+            onClick={handleGutterPlayClick}
+            className={cn(
+              "absolute -left-7 z-10 hidden size-6 cursor-pointer items-center justify-center rounded-full border shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring sm:flex",
+              hoveredBlockIsPlaying
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border bg-card text-muted-foreground hover:border-primary hover:text-primary",
+            )}
+          >
+            {hoveredBlockIsPlaying ? (
+              <PauseIcon className="size-3 fill-current" aria-hidden />
+            ) : (
+              <PlayIcon className="size-3 translate-x-px fill-current" aria-hidden />
+            )}
+          </button>
+        ) : null}
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
         <div
           data-thread-find-text="true"
-          ref={readAloudHighlightRoot(readAloudId)}
-          onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
-          onMouseLeave={() => clearReadAloudHover(readAloudId)}
+          data-read-aloud-message={canReadAloud ? "true" : undefined}
+          ref={attachReadAloudRoot}
+          onMouseMove={handleRowMouseMove}
           onClick={(event) => {
+            if (
+              canReadAloud &&
+              readAloudPickMode() &&
+              !event.defaultPrevented &&
+              event.button === 0 &&
+              event.detail <= 1 &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey &&
+              event.currentTarget.ownerDocument.defaultView?.getSelection()?.isCollapsed !== false
+            ) {
+              const container = contentContainerRef.current;
+              const block = container
+                ? readableBlockFromTarget(container, event.target, readAloudSettings.skipCodeBlocks)
+                : null;
+              if (block) {
+                const pending = readAloudFromBlock(readAloudId, text, readAloudSettings, block);
+                if (pending)
+                  void pending.then(() =>
+                    toastReadAloudError(readAloudId, gt`Could not read aloud`),
+                  );
+                return;
+              }
+            }
             const reading = jumpReadAloudOnClick(readAloudId, text, event.nativeEvent);
             if (reading)
               void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
