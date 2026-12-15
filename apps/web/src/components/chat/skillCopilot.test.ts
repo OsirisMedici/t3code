@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vite-plus/test";
-import { skillMenu } from "./skillGroups";
+import { skillMenu, skillAliases } from "./skillGroups";
 import { catalog, initial, habit, groupKey, mentioned, suggest, workflows } from "./skillCopilot";
 
 const pool = [
@@ -117,5 +117,44 @@ describe("ScaleHQ command groups", () => {
     ]);
     expect(skillMenu("ScaleHQ", available, true).top).toEqual(available);
     expect(skillMenu("Other", available, false).top).toEqual(available);
+  });
+});
+
+describe("Live skill edits", () => {
+  const list = catalog(
+    ["chief", "night-chief", "build", "sweep", "visible-test", "interrogate"].map((name) => ({
+      name,
+      path: "/s/" + name,
+      enabled: true,
+    })),
+  );
+  it("routes a new command and the original to the same provider and never shadows a real command", () => {
+    const config = { skills: { build: { command: "make" }, chief: { command: "sweep" } } };
+    const menu = skillMenu("ScaleHQ", list, false, config);
+    expect(menu.search("$make")[0]?.name).toBe("build");
+    expect(menu.search("/build")[0]?.name).toBe("build");
+    expect(menu.search("$sweep")[0]?.name).toBe("sweep");
+    expect(skillAliases(list, config).entries.map((s) => s.name)).toEqual(["make"]);
+  });
+  it("keeps every child reachable with orphaned or conflicting groups", () => {
+    const menu = skillMenu("ScaleHQ", list, false, {
+      skills: { chief: { parent: "build" }, "visible-test": { parent: "missing" } },
+    });
+    const commands = menu.top.flatMap((s) => [s, ...menu.modes(s)]).map((s) => s.name);
+    expect(commands.sort()).toEqual(list.map((s) => s.name).sort());
+  });
+  it("ranks explicit phrases and omits manual skills from automatic choices", () => {
+    const config = {
+      skills: {
+        chief: { when: "manual" as const },
+        build: { when: "phrase" as const, phrases: ["make this"], priority: 50 },
+        sweep: { when: "always" as const },
+      },
+    };
+    const idle = suggest(list, initial, "ScaleHQ", "", "", "", config);
+    expect(idle.suggested.map((s) => s.name)).toEqual(["sweep"]);
+    const active = suggest(list, initial, "ScaleHQ", "Make this today", "", "", config);
+    expect(active.suggested[0]?.name).toBe("build");
+    expect(active.missing.map((s) => s.name)).not.toContain("chief");
   });
 });
