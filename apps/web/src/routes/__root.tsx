@@ -1,4 +1,6 @@
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
+import { recordPace } from "../components/usage/usagePace";
+import { environmentPresentations } from "../state/presentation";
 import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -255,6 +257,7 @@ function RootRouteBranch() {
           hostedStatic={authGateState.status === "hosted-static"}
         >
           {appHosts}
+          <UsagePaceObserver />
           {primaryEnvironmentAuthenticated ? (
             <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
           ) : null}
@@ -378,6 +381,15 @@ function errorReport(error: unknown, pathname: string): string {
     cause = cause instanceof Error ? cause.cause : undefined;
   }
   return lines.join("\n");
+}
+
+function UsagePaceObserver() {
+  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persist incoming quota readings even while the Usage panel is closed
+  useEffect(() => {
+    recordPace(presentations, Date.now());
+  }, [presentations]);
+  return null;
 }
 
 function EventRouter({
