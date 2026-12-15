@@ -1,3 +1,4 @@
+import type { MenuConfig } from "@t3tools/shared/skillMenu";
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import {
   dedupeProviderSkillsByName,
@@ -228,6 +229,7 @@ export function suggest(
   draft: string,
   reply: string,
   goal: string,
+  config: MenuConfig = {},
 ) {
   const available = new Map(skills.map((s) => [s.name, s]));
   const used = mentioned(draft, skills);
@@ -243,7 +245,7 @@ export function suggest(
       return skill && !used.includes(skill.name) ? [skill] : [];
     });
   const recent = prefs.learn ? prefs.recent.slice().reverse().flat() : [];
-  const common = ranked([
+  const pool = ranked([
     ...prefs.pins,
     ...recent,
     ...shelf,
@@ -301,7 +303,32 @@ export function suggest(
         .sort((a, b) => b.score - a.score)
         .map((x) => x.name)
     : [];
-  const direct = ranked([...(intent ? (typed ? intent.pick : intent.next) : []), ...hits]);
+  const trigger = context.toLowerCase();
+  const matching = skills.filter((s) => {
+    const rule = config.skills?.[s.name];
+    return (
+      rule?.when === "always" ||
+      rule?.phrases?.some((p) => trigger.includes(p.trim().toLowerCase()))
+    );
+  });
+  const matches = new Set(matching.map((s) => s.name));
+  const allowed = (s: ServerProviderSkill) => {
+    const rule = config.skills?.[s.name];
+    return (
+      !rule?.hidden && rule?.when !== "manual" && (rule?.when !== "phrase" || matches.has(s.name))
+    );
+  };
+  const priority = (name: string) => config.skills?.[name]?.priority ?? 0;
+  const compare = (a: ServerProviderSkill, b: ServerProviderSkill) =>
+    priority(b.name) - priority(a.name);
+  const direct = ranked([
+    ...matching.map((s) => s.name),
+    ...(intent ? (typed ? intent.pick : intent.next) : []),
+    ...hits,
+  ])
+    .filter(allowed)
+    .sort(compare);
+  const common = pool.filter(allowed).sort(compare);
   const suggested = direct.length ? direct : common;
   const past = mentioned(goal, skills);
   const missing = ranked([
@@ -314,13 +341,20 @@ export function suggest(
     ...common.map((s) => s.name),
     ...suggested.map((s) => s.name),
   ])
-    .filter((s) => !past.includes(s.name))
+    .filter((s) => allowed(s) && !past.includes(s.name))
     .sort(
       (a, b) =>
         Number(suggested.slice(0, 3).includes(a)) - Number(suggested.slice(0, 3).includes(b)),
     )
     .slice(0, 3);
-  return { used, common, suggested, missing, reason: intent?.reason, matched: direct.length > 0 };
+  return {
+    used,
+    common,
+    suggested,
+    missing,
+    reason: matches.has(direct[0]?.name ?? "") ? undefined : intent?.reason,
+    matched: direct.length > 0,
+  };
 }
 export const workflows = [
   [

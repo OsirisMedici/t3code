@@ -1,3 +1,4 @@
+import { menuMessage } from "../../settings/skillMenuStore.ts";
 import { ClientSettingsSchema } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -30,4 +31,13 @@ export const setClientSettings = DesktopIpc.makeIpcMethod({
     yield* snapShot.configure(settings);
     yield* applyLanguage(settings.language);
   }),
+});
+
+class SkillMenuError extends Schema.TaggedError<SkillMenuError>()("SkillMenuError", {}) {}
+export const skillMenu = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.SKILL_MENU_CHANNEL,
+  payload: Schema.String.check(Schema.isMaxLength(140000)),
+  result: Schema.String,
+  handler: (input) =>
+    Effect.tryPromise({ try: () => menuMessage(input), catch: () => new SkillMenuError() }),
 });
