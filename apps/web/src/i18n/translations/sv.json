@@ -23301,5 +23301,17 @@
   "00bf05f8d011afbc": "Clear history",
   "dd789a9abdfd85a2": "Kör en batch i förhandsgranskningswebbläsaren",
   "2e58039131d7eb71": "Lista WebMCP-verktyg i förhandsgranskningswebbläsaren",
-  "01f3fdbec6933aea": "Anropa ett WebMCP-verktyg i förhandsgranskningswebbläsaren"
+  "01f3fdbec6933aea": "Anropa ett WebMCP-verktyg i förhandsgranskningswebbläsaren",
+  "1ab673a0ed313801": "Veckogräns",
+  "a945a6b908426a80": "Gränsen nådd",
+  "fa8b82a342f63f95": "Nu",
+  "7b9fe31e8f42cba7": "Normalt",
+  "bd5324bc98d86ec6": "Budget",
+  "f6337573fed0b99a": "Till återställning",
+  "a1145e6fe2e52312": [["amount"], "%/dag"],
+  "b88cdfb15a9d8187": [["amount"], "%/h"],
+  "5d82e0e0e31f00f1": "Takt · 14 dagars översikt",
+  "a57636c7cc54850c": "Nu använder de senaste 15–35 minuterna. Normalt använder minst två observerade timmar. Budget fördelar det som är kvar till återställningen. Ett streck betyder att aktuella data saknas.",
+  "4118a0d4827ef812": "Rätt prognoser för om kvoten tar slut före återställning, cirka 30 minuter före utfallet. Tidsfel gäller bara korrekt förutsagda gränser.",
+  "52d1acaa6af318be": "Medelfel"
 }

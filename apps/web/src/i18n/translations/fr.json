@@ -23567,5 +23567,17 @@
   "00bf05f8d011afbc": "Clear history",
   "dd789a9abdfd85a2": "Exécuter un lot dans le navigateur d'aperçu",
   "2e58039131d7eb71": "Lister les outils WebMCP dans le navigateur d'aperçu",
-  "01f3fdbec6933aea": "Appeler un outil WebMCP dans le navigateur d'aperçu"
+  "01f3fdbec6933aea": "Appeler un outil WebMCP dans le navigateur d'aperçu",
+  "1ab673a0ed313801": "Limite hebdomadaire",
+  "a945a6b908426a80": "Limite atteinte",
+  "fa8b82a342f63f95": "Actuel",
+  "7b9fe31e8f42cba7": "Habituel",
+  "bd5324bc98d86ec6": "Budget",
+  "f6337573fed0b99a": "Jusqu’au renouvellement",
+  "a1145e6fe2e52312": [["amount"], "%/jour"],
+  "b88cdfb15a9d8187": [["amount"], "%/h"],
+  "5d82e0e0e31f00f1": "Rythme · Bilan sur 14 jours",
+  "a57636c7cc54850c": "Actuel utilise les 15 à 35 dernières minutes et Habituel au moins deux heures observées. Le budget répartit le solde jusqu’au renouvellement. Un tiret indique un manque de données récentes.",
+  "4118a0d4827ef812": "Prévisions correctes d’épuisement ou de maintien du solde, environ 30 minutes avant le résultat observé. Seules les limites correctement prévues comptent pour l’erreur de temps.",
+  "52d1acaa6af318be": "Erreur moyenne"
 }

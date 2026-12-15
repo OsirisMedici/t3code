@@ -25106,5 +25106,17 @@
   "00bf05f8d011afbc": "Clear history",
   "dd789a9abdfd85a2": "Uruchom pakiet w przeglądarce podglądu",
   "2e58039131d7eb71": "Wyświetl narzędzia WebMCP w przeglądarce podglądu",
-  "01f3fdbec6933aea": "Wywołaj narzędzie WebMCP w przeglądarce podglądu"
+  "01f3fdbec6933aea": "Wywołaj narzędzie WebMCP w przeglądarce podglądu",
+  "1ab673a0ed313801": "Limit tygodniowy",
+  "a945a6b908426a80": "Osiągnięto limit",
+  "fa8b82a342f63f95": "Teraz",
+  "7b9fe31e8f42cba7": "Zwykle",
+  "bd5324bc98d86ec6": "Budżet",
+  "f6337573fed0b99a": "Do resetu",
+  "a1145e6fe2e52312": [["amount"], "%/dzień"],
+  "b88cdfb15a9d8187": [["amount"], "%/godz."],
+  "5d82e0e0e31f00f1": "Tempo · Ostatnie 14 dni",
+  "a57636c7cc54850c": "Teraz obejmuje ostatnie 15–35 minut, a Zwykle co najmniej dwie godziny obserwacji. Budżet rozkłada resztę do resetu. Kreska oznacza brak aktualnych danych.",
+  "4118a0d4827ef812": "Trafne prognozy wyczerpania lub zachowania limitu do resetu, wykonane około 30 minut przed wynikiem. Błąd czasu dotyczy tylko trafnie przewidzianych wyczerpań.",
+  "52d1acaa6af318be": "Średni błąd"
 }

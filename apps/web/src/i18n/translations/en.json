@@ -23160,5 +23160,17 @@
   "00bf05f8d011afbc": "Clear history",
   "dd789a9abdfd85a2": "Run a batch in the preview browser",
   "2e58039131d7eb71": "List WebMCP tools in the preview browser",
-  "01f3fdbec6933aea": "Call a WebMCP tool in the preview browser"
+  "01f3fdbec6933aea": "Call a WebMCP tool in the preview browser",
+  "1ab673a0ed313801": "Weekly limit",
+  "a945a6b908426a80": "Limit reached",
+  "fa8b82a342f63f95": "Current",
+  "7b9fe31e8f42cba7": "Typical",
+  "bd5324bc98d86ec6": "Budget",
+  "f6337573fed0b99a": "To reset",
+  "a1145e6fe2e52312": [["amount"], "%/day"],
+  "b88cdfb15a9d8187": [["amount"], "%/h"],
+  "5d82e0e0e31f00f1": "How pace works · 14-day review",
+  "a57636c7cc54850c": "Current uses the last 15–35 minutes. Typical uses at least two hours of observed usage. Budget spreads what’s left until reset. A dash means there isn’t enough fresh data.",
+  "4118a0d4827ef812": "Correct calls about running out before reset, made about 30 minutes before an observed outcome. Timing error covers correctly predicted limits only.",
+  "52d1acaa6af318be": "Mean error"
 }
