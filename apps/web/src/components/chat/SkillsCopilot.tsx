@@ -1,3 +1,5 @@
+import type { useSkillMenu } from "./useSkillMenu";
+import { SkillManager } from "./SkillManager";
 import { useGT } from "gt-react";
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import { useState } from "react";
@@ -30,9 +32,11 @@ import {
   workflows,
 } from "./skillCopilot";
 
-type Tab = "Suggested" | "Library" | "Workflows" | "Missing";
+type Tab = "Suggested" | "Library" | "Workflows" | "Missing" | "Manage";
 interface Props {
   skills: readonly ServerProviderSkill[];
+  live: ReturnType<typeof useSkillMenu>;
+  scope?: string;
   storageKey: string;
   draft: string;
   goal: string;
@@ -48,17 +52,35 @@ function toggle(list: readonly string[], name: string) {
   return list.includes(name) ? list.filter((n) => n !== name) : [...list, name];
 }
 
-export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project, insert }: Props) {
+export function SkillsCopilot({
+  skills,
+  scope = "",
+  live,
+  storageKey,
+  draft,
+  goal,
+  reply,
+  project,
+  insert,
+}: Props) {
   const gt = useGT();
   const [prefs, setPrefs] = useLocalStorage(storageKey, initial, preferences);
   const [tab, setTab] = useState<Tab | null>(null);
   const [query, setQuery] = useState("");
   const [staged, setStaged] = useState<readonly string[]>([]);
   const [filter, setFilter] = useState("");
-  const [full, setFull] = useState(false);
+  const [view, setFull] = useState<{ layout: string; full: boolean } | null>(null);
   const [expanded, setExpanded] = useState("");
-  const all = catalog(skills);
-  const menu = skillMenu(project, all, full);
+
+  const config = live.config;
+  const full =
+    view && view.layout === (config.layout ?? "groups") ? view.full : config.layout === "flat";
+  const inventory = catalog([
+    ...skills,
+    ...live.drafts.filter((d) => !skills.some((s) => s.name === d.name)),
+  ]);
+  const all = inventory.filter((s) => !config.skills?.[s.name]?.hidden);
+  const menu = skillMenu(project, all, full, config);
   const available = new Map(all.map((s) => [s.name, s]));
   const { used, common, suggested, missing, matched, reason } = suggest(
     all,
@@ -67,29 +89,30 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
     draft,
     reply,
     goal,
+    config,
   );
   const tabs = {
     Suggested: gt`Suggested`,
     Library: gt`Library`,
     Workflows: gt`Workflows`,
     Missing: gt`Missing`,
+    Manage: gt`Manage`,
   };
+  const count = config.count ?? 3;
+  const automatic = (s: ServerProviderSkill) =>
+    !used.includes(s.name) &&
+    !["manual", "phrase"].includes(config.skills?.[s.name]?.when ?? "auto");
   const favorites = menu
     .shortcuts(prefs.pins, common)
-    .filter((s) => !used.includes(s.name))
-    .slice(0, menu.grouped ? 3 : 5);
-  const recommendations =
-    menu.grouped && !matched && !draft.trim() ? favorites : menu.distinct(suggested);
+    .filter(automatic)
+    .slice(0, config.count ?? (menu.grouped ? 3 : 5));
+  const recommendations = menu.distinct(suggested);
+  const defaults = config.quick ?? prefs.pins;
+  const shortcuts = defaults.flatMap((name) => available.get(name) ?? []).filter(automatic);
   const choices =
-    menu.grouped && !matched && !draft.trim()
-      ? menu
-          .distinct(
-            [...prefs.pins.flatMap((name) => available.get(name) ?? []), ...favorites].filter(
-              (s) => !used.includes(s.name),
-            ),
-          )
-          .slice(0, 3)
-      : recommendations.slice(0, 3);
+    !matched && !draft.trim() && (menu.grouped || config.quick !== undefined)
+      ? (config.quick ? shortcuts : menu.distinct([...shortcuts, ...favorites])).slice(0, count)
+      : recommendations.slice(0, count);
   const title = (s: ServerProviderSkill) => menu.labelFor(s) ?? label(s);
   const pending = staged.filter((n) => available.has(n) && !used.includes(n));
   const learned = habit(prefs, new Set(available.keys()));
@@ -102,8 +125,11 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
     setStaged(t === "Suggested" && matched ? choices.map((s) => s.name) : []);
   }
   function apply(names: readonly string[], instructions = "") {
-    const tokens = names
-      .filter((n) => available.has(n) && !used.includes(n))
+    const selection = names.filter((n) => available.has(n) && !used.includes(n));
+    const extra = selection.map((n) => config.skills?.[n]?.instructions?.trim()).filter(Boolean);
+    instructions = [...extra, instructions].filter(Boolean).join("\n\n");
+    const tokens = selection
+      .filter((n) => !available.get(n)?.path.startsWith("local-draft:"))
       .map((n) => "$" + n + " ")
       .join("");
     if ((tokens || instructions) && insert(tokens + (instructions ? instructions + "\n\n" : "")))
@@ -147,10 +173,12 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
                   {title(s)}
                   {already ? gt` · In draft` : ""}
                 </span>
-                <span className="block truncate text-xs text-muted-foreground">${s.name}</span>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {s.path.startsWith("local-draft:") ? gt`Draft shortcut` : "$" + menu.command(s)}
+                </span>
                 <span
                   className={
-                    menu.grouped
+                    menu.grouped && config.density !== "compact"
                       ? "mt-1 block text-xs leading-relaxed text-muted-foreground"
                       : "mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground"
                   }
@@ -193,7 +221,7 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
       : [];
   const groups =
     tab === "Library" ? [...new Set(menu.top.map((s) => category(s.name)))].sort() : [];
-  const compact = prefs.compact;
+  const compact = prefs.compact || count === 0;
   const empty = !all.length;
   const visibleResults = results.filter((s) => query || filter || !favorites.includes(s));
   return (
@@ -314,21 +342,26 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
               {gt`${{ project }} · ${{ count: menu.top.length }} available · Only adds to your draft`}
             </SheetDescription>
           </SheetHeader>
-          <div className="flex gap-1 overflow-x-auto border-b px-3 pb-2">
-            {(["Suggested", "Library", "Workflows", "Missing"] as const).map((t) => (
-              <button
-                type="button"
-                key={t}
-                aria-pressed={tab === t}
-                onClick={() => setTab(t)}
-                className={action + " aria-pressed:bg-accent aria-pressed:text-foreground"}
-              >
-                {tabs[t]}
-              </button>
-            ))}
+          <div className="flex flex-wrap gap-0.5 border-b px-2 pb-2">
+            {(["Suggested", "Library", "Workflows", "Missing", "Manage"] as const)
+              .filter((t) => t !== "Manage" || live.enabled)
+              .map((t) => (
+                <button
+                  type="button"
+                  key={t}
+                  aria-pressed={tab === t}
+                  onClick={() => setTab(t)}
+                  className={action + " aria-pressed:bg-accent aria-pressed:text-foreground"}
+                >
+                  {tabs[t]}
+                </button>
+              ))}
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-5" key={tab}>
-            {empty && (
+            {tab === "Manage" && (
+              <SkillManager scope={scope} project={project} skills={inventory} live={live} />
+            )}
+            {empty && tab !== "Manage" && (
               <p className="pt-4 text-sm">
                 {gt`No skills are available for this provider and workspace. Try a provider with skills enabled.`}
               </p>
@@ -355,7 +388,7 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
                       type="button"
                       aria-pressed={full}
                       onClick={() => {
-                        setFull(!full);
+                        setFull({ layout: config.layout ?? "groups", full: !full });
                         setFilter("");
                         setExpanded("");
                       }}
@@ -516,60 +549,62 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
               </>
             )}
           </div>
-          <div className="border-t p-4">
-            {tab !== "Workflows" && (
-              <>
-                <div className="mb-2 flex max-h-24 flex-wrap gap-1 overflow-auto">
-                  {pending.map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      className={action + " bg-accent"}
-                      onClick={() => setStaged(toggle(staged, n))}
-                    >
-                      {describe([n])}
-                      <X size={12} />
-                    </button>
-                  ))}
-                </div>
+          {tab !== "Manage" && (
+            <div className="border-t p-4">
+              {tab !== "Workflows" && (
+                <>
+                  <div className="mb-2 flex max-h-24 flex-wrap gap-1 overflow-auto">
+                    {pending.map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        className={action + " bg-accent"}
+                        onClick={() => setStaged(toggle(staged, n))}
+                      >
+                        {describe([n])}
+                        <X size={12} />
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!pending.length}
+                    className="w-full rounded-lg bg-primary py-2 text-sm font-medium text-primary-foreground disabled:opacity-40"
+                    onClick={() => apply(pending)}
+                  >
+                    {pending.length
+                      ? gt`Add ${{ count: pending.length }} to draft`
+                      : gt`Add skills to draft`}
+                  </button>
+                </>
+              )}
+              <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground">
+                <label className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={!prefs.compact}
+                    onChange={() => setPrefs((p) => ({ ...p, compact: !p.compact }))}
+                  />
+                  {gt`Suggestions`}
+                </label>
+                <label className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={prefs.learn}
+                    onChange={() => setPrefs((p) => ({ ...p, learn: !p.learn }))}
+                  />
+                  {gt`Learn locally`}
+                </label>
                 <button
                   type="button"
-                  disabled={!pending.length}
-                  className="w-full rounded-lg bg-primary py-2 text-sm font-medium text-primary-foreground disabled:opacity-40"
-                  onClick={() => apply(pending)}
+                  className="hover:underline"
+                  onClick={() => setPrefs((p) => ({ ...p, recent: [], ignored: [] }))}
                 >
-                  {pending.length
-                    ? gt`Add ${{ count: pending.length }} to draft`
-                    : gt`Add skills to draft`}
+                  {gt`Clear history`}
                 </button>
-              </>
-            )}
-            <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted-foreground">
-              <label className="flex items-center gap-1">
-                <input
-                  type="checkbox"
-                  checked={!compact}
-                  onChange={() => setPrefs((p) => ({ ...p, compact: !p.compact }))}
-                />
-                {gt`Suggestions`}
-              </label>
-              <label className="flex items-center gap-1">
-                <input
-                  type="checkbox"
-                  checked={prefs.learn}
-                  onChange={() => setPrefs((p) => ({ ...p, learn: !p.learn }))}
-                />
-                {gt`Learn locally`}
-              </label>
-              <button
-                type="button"
-                className="hover:underline"
-                onClick={() => setPrefs((p) => ({ ...p, recent: [], ignored: [] }))}
-              >
-                {gt`Clear history`}
-              </button>
+              </div>
             </div>
-          </div>
+          )}
         </SheetPopup>
       </Sheet>
     </div>

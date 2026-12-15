@@ -1,3 +1,5 @@
+import { useSkillMenu } from "./useSkillMenu";
+import { skillAliases } from "./skillGroups";
 import { SkillsCopilot } from "./SkillsCopilot";
 import { recordSelection } from "./skillCopilot";
 import { copySnapshot } from "./copySnapshot";
@@ -1346,6 +1348,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
+  const liveSkills = useSkillMenu(activeProjectId ?? "");
+  const renamed = skillAliases(selectedProviderSkills, liveSkills.config);
   const selectedProviderSlashCommands = selectedProviderStatus
     ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SLASH_COMMANDS;
@@ -1556,11 +1560,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     compactSlashCommandAvailable,
     slashCommandAtPromptStart,
     selectedProvider,
-    selectedProviderSkills:
-      composerTrigger &&
-      (activePendingProgress?.customAnswer ?? prompt)[composerTrigger.rangeStart] === ":"
-        ? selectedProviderSkills.filter(providerSkillHasFile)
-        : selectedProviderSkills,
+    selectedProviderSkills: (() => {
+      const combined = renamed.entries.length
+        ? [...selectedProviderSkills, ...renamed.entries]
+        : selectedProviderSkills;
+      return composerTrigger &&
+        (activePendingProgress?.customAnswer ?? prompt)[composerTrigger.rangeStart] === ":"
+        ? combined.filter(providerSkillHasFile)
+        : combined;
+    })(),
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
@@ -2746,7 +2754,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         return;
       }
-      const replacement = `$${item.skill.name} `;
+      const replacement = `$${renamed.aliases.get(item.skill.name) ?? item.skill.name} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -5098,6 +5106,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <SkillsCopilot
                     key={copilotKey + composerSessionKey}
                     storageKey={copilotKey}
+                    scope={activeProjectId ?? ""}
+                    live={liveSkills}
                     project={projectName ?? "Project"}
                     skills={selectedProviderSkills}
                     draft={prompt}

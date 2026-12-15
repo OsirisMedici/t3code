@@ -1,5 +1,6 @@
 import { msg, type Msg } from "gt-react";
 import { m } from "../../i18n/messages";
+import { ordered, type MenuConfig } from "@t3tools/shared/skillMenu";
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import { searchProviderSkills } from "../../providerSkillSearch";
 type Group = { description: string | Msg; modes: string[] };
@@ -133,17 +134,56 @@ const owners = new Map<string, string>();
 for (const [name, group] of groups) {
   for (const member of group.modes) owners.set(member, name);
 }
-export function skillMenu(project: string, all: ServerProviderSkill[], full: boolean) {
+export function defaultParent(project: string, name: string) {
+  return project.trim().toLowerCase() === "scalehq" ? (owners.get(name) ?? "") : "";
+}
+export function skillAliases(skills: readonly ServerProviderSkill[], config: MenuConfig) {
+  const reserved = new Set(skills.map((s) => s.name.toLowerCase()));
+  const aliases = new Map<string, string>();
+  const entries: ServerProviderSkill[] = [];
+  for (const s of skills) {
+    const rule = config.skills?.[s.name];
+    const alias = rule?.command;
+    if (
+      !alias ||
+      rule.hidden ||
+      !s.enabled ||
+      s.userInvocable === false ||
+      reserved.has(alias.toLowerCase())
+    )
+      continue;
+    aliases.set(alias, s.name);
+    reserved.add(alias.toLowerCase());
+    entries.push({ ...s, name: alias, displayName: rule.label || alias });
+  }
+  return { aliases, entries };
+}
+export function skillMenu(
+  project: string,
+  all: ServerProviderSkill[],
+  full: boolean,
+  config: MenuConfig = {},
+) {
+  const { aliases } = skillAliases(all, config);
   const available = new Map(all.map((s) => [s.name, s]));
   const find = (names: readonly string[]) => names.flatMap((n) => available.get(n) ?? []);
-  const owner = (s: ServerProviderSkill) => available.get(owners.get(s.name) ?? "") ?? s;
-  const supported = project.trim().toLowerCase() === "scalehq" && all.some((s) => owner(s) !== s);
+  const parent = (name: string) => config.skills?.[name]?.parent ?? defaultParent(project, name);
+  const roots = new Set(
+    all.flatMap((s) => (parent(s.name) && available.has(parent(s.name)) ? [parent(s.name)] : [])),
+  );
+  // A missing provider, cycle or conflicting inherited parent must never swallow a command.
+  const owner = (s: ServerProviderSkill) =>
+    roots.has(s.name) ? s : (available.get(parent(s.name)) ?? s);
+  const supported = all.some((s) => owner(s) !== s);
   const grouped = supported && !full;
-  const top = grouped ? all.filter((s) => owner(s) === s) : all;
+  const top = ordered(grouped ? all.filter((s) => owner(s) === s) : all, config.order);
   function modes(s: ServerProviderSkill) {
-    return grouped ? find(groups.get(s.name)?.modes ?? []) : [];
+    if (!grouped) return [];
+    const children = all.filter((v) => v !== s && owner(v) === s);
+    return ordered(ordered(children, groups.get(s.name)?.modes), config.order);
   }
   function summary(s: ServerProviderSkill) {
+    if (config.skills?.[s.name]?.description) return config.skills[s.name]?.description;
     if (!grouped) return undefined;
     if (s.name === "team-ea")
       return m(
@@ -169,6 +209,7 @@ export function skillMenu(project: string, all: ServerProviderSkill[], full: boo
     });
   }
   function shortcuts(pins: readonly string[], common: readonly ServerProviderSkill[]) {
+    if (config.quick) return distinct(find(config.quick).map(owner));
     if (!grouped) return common;
     return distinct(
       [...find(pins), ...find(["chief", "build", "client-ops"]), ...common].map(owner),
@@ -177,9 +218,9 @@ export function skillMenu(project: string, all: ServerProviderSkill[], full: boo
   function search(input: string) {
     const q = input.trim().toLowerCase();
     if (!q) return top;
-    if (!supported) return searchProviderSkills(all, input);
+
     const name = q.replace(/^[$/]/, "");
-    const direct = available.get(name);
+    const direct = available.get(name) ?? available.get(aliases.get(name) ?? "");
     const prompt = q.match(/^use \$([\w-]+)\b/)?.[1];
     const related = all.filter(
       (s) => s.description?.toLowerCase().includes(q) || summary(s)?.toLowerCase().includes(q),
@@ -188,6 +229,8 @@ export function skillMenu(project: string, all: ServerProviderSkill[], full: boo
     const priority = all.filter(
       (s) =>
         s.name === prompt ||
+        config.skills?.[s.name]?.label?.toLowerCase().includes(q) ||
+        config.skills?.[s.name]?.phrases?.some((p) => p.toLowerCase().includes(q)) ||
         modeLabels.get(s.name)?.toLowerCase() === q ||
         extraSearch.get(s.name)?.includes(q) ||
         s.displayName?.toLowerCase() === q,
@@ -195,7 +238,12 @@ export function skillMenu(project: string, all: ServerProviderSkill[], full: boo
     return [...new Set([...(direct ? [direct] : []), ...priority, ...hits, ...related])];
   }
   return {
-    labelFor: (s: ServerProviderSkill) => (grouped ? modeLabels.get(s.name) : undefined),
+    command: (s: ServerProviderSkill) => {
+      const alias = config.skills?.[s.name]?.command;
+      return alias && aliases.get(alias) === s.name ? alias : s.name;
+    },
+    labelFor: (s: ServerProviderSkill) =>
+      config.skills?.[s.name]?.label || (grouped ? modeLabels.get(s.name) : undefined),
     supported,
     grouped,
     top,
