@@ -1,4 +1,5 @@
 import {
+  clampProviderSpeechSpeed,
   SpeechSynthesisError,
   type CloudSpeechSynthesisProvider,
   type SpeechSynthesisProvider,
@@ -497,7 +498,7 @@ export const layer = Layer.effect(
                 text: input.text,
                 voice_id: input.voice || "eve",
                 language: input.language,
-                speed: input.speed,
+                speed: clampProviderSpeechSpeed(input.speed),
                 // PCM, so the words can be timed from it; encoded to MP3 here.
                 output_format: { codec: "pcm", sample_rate: XAI_SPEECH_RATE },
               }),

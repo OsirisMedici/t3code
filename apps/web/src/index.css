@@ -517,6 +517,24 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   text-decoration-color: var(--read-aloud-word);
 }
 
+/* Click-to-read block selection mode highlights hovered readable paragraphs with a calm accent bar. */
+:root[data-read-aloud-pick-mode]
+  [data-read-aloud-message="true"]
+  :is(p, li, h1, h2, h3, h4, h5, h6, tr):not(pre *) {
+  cursor: pointer;
+  border-radius: 6px;
+  transition:
+    background-color 110ms ease,
+    box-shadow 110ms ease;
+}
+
+:root[data-read-aloud-pick-mode]
+  [data-read-aloud-message="true"]
+  :is(p, li, h1, h2, h3, h4, h5, h6, tr):not(pre *):hover {
+  background-color: color-mix(in srgb, var(--primary) 7%, transparent);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
 @utility dialog-glass {
   background: color-mix(in srgb, var(--background) var(--glass-opacity), transparent);
   @apply glass-backdrop;

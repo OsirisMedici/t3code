@@ -91,7 +91,7 @@ export function composerCommandKeyHandler(input: {
     dispatchMode: ComposerDispatchMode,
     submissionIntent: ComposerSubmissionIntent,
   ) => void;
-  /** Predicted next prompt that Tab or ArrowRight fills into an empty composer; Escape dismisses it. */
+  /** Predicted next prompt that Enter, Tab, or ArrowRight fills into an empty composer; Escape dismisses it. */
   readonly promptSuggestion: string | null;
   readonly dismissPromptSuggestion: () => void;
 }) {
@@ -302,7 +302,7 @@ export function composerCommandKeyHandler(input: {
     }
     const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, promptRef.current);
     if (
-      (key === "Tab" || key === "ArrowRight") &&
+      (key === "Tab" || key === "ArrowRight" || key === "Enter") &&
       acceptedSuggestion !== null &&
       !menuIsActive &&
       !event.shiftKey &&

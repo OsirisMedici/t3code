@@ -684,3 +684,46 @@ it("toggles a reply's reading: read, cancel while speech is made, stop, and resu
   await controller.toggle("1", "reply", settings);
   expect(controller.getSnapshot().status).toBe("idle");
 });
+
+it("supports speeds up to 4.5x and restarts from the current word when switching voices", async () => {
+  const seen: Array<{ readonly text: string; readonly voice: string; readonly speed: number }> = [];
+  let emitWord: (word: SpokenWord | null) => void = () => {};
+  const controller = createReadAloudController(async (text, settings) => {
+    seen.push({ text, voice: settings.voice, speed: settings.speed });
+    const finished = deferred<void>();
+    return {
+      play: async () => {},
+      pause: () => {},
+      stop: () => finished.resolve(),
+      finished: finished.promise,
+      setSpeed: (speed) => {
+        seen.push({ text, voice: settings.voice, speed });
+      },
+      words: (listener) => {
+        emitWord = listener;
+        return () => {
+          emitWord = () => {};
+        };
+      },
+    };
+  });
+  const run = controller.start("1", "First sentence here. Second sentence next.", {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+    voice: "eve",
+    speed: 2.5,
+  });
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  emitWord({ start: "First sentence here. ".length, end: "First sentence here. Second".length });
+  await controller.setSpeed(4.5);
+  const switched = controller.setVoice("nova");
+  await vi.waitFor(() => expect(seen.some((entry) => entry.voice === "nova")).toBe(true));
+  expect(seen).toEqual([
+    { text: "First sentence here. Second sentence next.", voice: "eve", speed: 2.5 },
+    { text: "First sentence here. Second sentence next.", voice: "eve", speed: 4.5 },
+    { text: "Second sentence next.", voice: "nova", speed: 4.5 },
+  ]);
+  controller.stop();
+  await switched;
+  await run;
+});

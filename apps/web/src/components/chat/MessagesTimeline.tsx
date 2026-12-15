@@ -1,7 +1,11 @@
 import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 import { readAloudController } from "../../speech/readAloud";
-import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
-import { readAloudSourceAt } from "../../speech/readAloudHighlight";
+import {
+  readAloudSourceAt,
+  setReadAloudPickMode,
+  setReadAloudRevealer,
+} from "../../speech/readAloudHighlight";
+import { ReadAloudBar } from "./ReadAloudBar";
 import { toastReadAloudError } from "./ReadAloudButton";
 import { T, useGT, useMessages, Var } from "gt-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
@@ -398,6 +402,7 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
     () => () => {
       if (readAloudController.getSnapshot().id?.startsWith(`${props.routeThreadKey}:`))
         readAloudController.stop();
+      setReadAloudPickMode(false);
     },
     [props.routeThreadKey],
   );
@@ -844,6 +849,24 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? row.message.text
       : null;
   };
+  let latestReadable: { readonly id: string; readonly text: string } | null = null;
+  if (readAloudSettings.provider !== "off") {
+    for (let index = rows.length - 1; index >= 0; index--) {
+      const candidate = rows[index];
+      if (
+        candidate?.kind === "message" &&
+        candidate.message.role === "assistant" &&
+        !candidate.message.streaming &&
+        candidate.message.text.trim()
+      ) {
+        latestReadable = {
+          id: `${routeThreadKey}:${candidate.message.id}`,
+          text: candidate.message.text,
+        };
+        break;
+      }
+    }
+  }
   const readFromHere =
     readAloudSettings.provider === "off"
       ? undefined
@@ -1975,6 +1998,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
+            <ReadAloudBar routeThreadKey={routeThreadKey} latestReadable={latestReadable} />
             <TimelineMinimap
               ref={minimapRef}
               items={minimapItems}
