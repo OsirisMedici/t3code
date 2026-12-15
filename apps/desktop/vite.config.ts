@@ -34,6 +34,21 @@ const publicConfigDefine = {
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
 };
 
+// The packaged app has no workspace installation. A missing link must fail the build.
+const checkDesktopImports = (): Rolldown.Plugin => ({
+  name: "t3code:check-desktop-imports",
+  generateBundle(_, bundle) {
+    for (const chunk of Object.values(bundle)) {
+      if (chunk.type !== "chunk") continue;
+      for (const id of [...chunk.imports, ...chunk.dynamicImports]) {
+        if (id.startsWith("@t3tools/") || id === "effect" || id.startsWith("effect/")) {
+          this.error(`Unbundled desktop dependency in ${chunk.fileName}: ${id}`);
+        }
+      }
+    }
+  },
+});
+
 const PAGE_WORLD_MODULE = /[\\/]src[\\/]preview[\\/]PageWorld\.ts$/;
 
 /**
@@ -112,6 +127,7 @@ export default defineConfig({
       outputOptions: { codeSplitting: false },
       entry: ["src/main.ts"],
       clean: true,
+      plugins: [checkDesktopImports()],
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
         neverBundle: isMainProcessExternal,
@@ -134,6 +150,7 @@ export default defineConfig({
         "src/snapShot/SnapShotAccessibilityWorker.ts",
       ],
       clean: false,
+      plugins: [checkDesktopImports()],
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
         neverBundle: isMainProcessExternal,
