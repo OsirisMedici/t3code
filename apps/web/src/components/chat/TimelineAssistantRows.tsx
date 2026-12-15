@@ -1,3 +1,4 @@
+import { ResponseFeedback } from "./ProjectLoops";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -259,6 +260,12 @@ function AssistantMessageMeta({
       {!message.streaming && projectedItem ? (
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
+      {!message.streaming && !copyStreaming && message.text?.trim() && (
+        <ResponseFeedback
+          id={JSON.stringify([ctx.routeThreadKey, message.id])}
+          text={message.text}
+        />
+      )}
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
       )}

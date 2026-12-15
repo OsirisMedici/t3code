@@ -1,6 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  ServerProvider,
+  ThreadId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -1000,4 +1005,331 @@ it("Skills Copilot adds only selected provider skills to an existing draft", asy
   await userEvent.keyboard("{Escape}");
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
+});
+it("composer workflow reviews a plan, keeps local feedback and returns an approval draft", async () => {
+  await import("~/index.css");
+  const thread = threadWithHistory("campaign", 1);
+  const skills = ["design-critique", "write-like-emily"].map((name) => ({
+    name,
+    description: name,
+    path: "/skills/" + name + "/SKILL.md",
+    enabled: true,
+  }));
+  using _env = installFakeEnvironment([thread], {
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        skills,
+        models: [
+          ...CODEX_PROVIDER.models,
+          { ...CODEX_PROVIDER.models[0]!, slug: "gpt-6.3-astra", name: "6.3 Astra" },
+        ],
+      },
+    ],
+    acceptCommands: true,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: ["/" + ENVIRONMENT_ID + "/" + thread.id] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await page.viewport(1120, 820);
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  const text = (name: string) => page.getByText(name, { exact: true });
+  const editor = page.getByTestId("composer-editor");
+  const draft = () => readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id));
+  await expect.element(editor).toBeVisible();
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
+  const prompt = "Review these designs for Loss Leader Library";
+  await userEvent.click(editor);
+  await insertText(prompt);
+  await expect.element(btn("One")).toBeVisible();
+  await text("Suggested tools & models").click();
+  await btn("Check current draft").click();
+  await expect.element(text("Visual critique")).toBeVisible();
+  await expect.element(text("design-critique")).toBeVisible();
+  expect(draft()).toBe(prompt);
+  await text("Suggested tools & models").click();
+  await btn("Swarm").click();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog).toBeVisible();
+  await dialog.getByText("Art direction", { exact: true }).click();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(draft()).toBe(prompt);
+  await btn("Compare").click();
+  await btn("Review request").click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(draft()).toContain("independent answers");
+  expect(draft()).toContain(prompt);
+  await btn("One").click();
+  await btn("What should we avoid?").first().click();
+  await btn("Too generic").click();
+  await page.getByRole("textbox", { name: /Why/ }).fill("Show three distinct directions.");
+  await text("What happened to this output?").click();
+  await page.getByRole("textbox", { name: "Outcome" }).fill("Rejected");
+  await btn("Done").click();
+  await btn("Loops").click();
+  await dialog.getByText("Learnings", { exact: true }).click();
+  await btn("Review skills").click();
+  await btn("Request fresh snapshot").click();
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+    "Snapshot saved for this project",
+  );
+  await btn("Review in chat").first().click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(draft()).toContain("Proposed edit");
+  expect(draft()).toContain("Scope: render only.");
+  expect(draft()).toContain("Test:");
+  expect(draft()).not.toContain("\\n");
+  expect(draft()).toContain("Show three distinct directions.");
+  expect(draft()).toContain("Awaiting approval");
+  expect(draft()).toContain(prompt);
+  await btn("What should we avoid?").first().click();
+  await btn("Undo feedback").click();
+  await btn("Loops").click();
+  await dialog.getByText("Learnings", { exact: true }).click();
+  await expect.element(text("No rated outcomes")).toBeVisible();
+  expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
+});
+it("composer workflow switches recommendation by draft without selecting a model", async () => {
+  await import("~/index.css");
+  const provider = (driver: string, slug: string, name: string) => ({
+    ...CODEX_PROVIDER,
+    driver,
+    instanceId: driver,
+    models: [{ ...CODEX_PROVIDER.models[0]!, slug, name: slug }],
+    skills: [{ name, path: "/fixture/" + name + "/SKILL.md", enabled: true, description: name }],
+  });
+  using _env = installFakeEnvironment([], {
+    settings: { providerInstances: { cursor: { driver: "cursor", enabled: true, config: {} } } },
+    providers: [
+      provider("codex", "gpt-6.3-astra", "design-critique"),
+      provider("cursor", "gemini-4-neon", "write-like-emily"),
+    ],
+    acceptCommands: true,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const id = DraftId.make("workflow-test");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), id, {
+      threadId: ThreadId.make("workflow-new"),
+    });
+  const router = getRouter(createMemoryHistory({ initialEntries: ["/draft/" + id] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await page.viewport(1130, 820);
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("Review these designs for Loss Leader Library");
+  await page.getByText("Suggested tools & models", { exact: true }).click();
+  await btn("Check current draft").click();
+  const info = () => document.querySelector("details[open]")?.textContent;
+  expect(info()).toContain("Visual critique");
+  expect(info()).toContain("gpt-6.3-astra");
+  expect(info()).toContain("design-critique");
+  const selection = () => document.querySelector("[data-chat-composer-footer]")?.textContent;
+  const before = selection();
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Control>}a{/Control}");
+  await insertText("Write launch copy for Loss Leader Library");
+  await btn("Check current draft").click();
+  expect(info()).toContain("Writing");
+  expect(info()).toContain("gemini-4-neon");
+  expect(info()).toContain("write-like-emily");
+  expect(selection()).toEqual(before);
+  await page.getByRole("combobox", { name: "Stage" }).selectOptions("Code");
+  expect(info()).toContain("Coding");
+  await btn("Check current draft").click();
+  expect(info()).toContain("Writing");
+  await btn("Use model & add skill").click();
+  await expect.poll(() => readComposerDraftPrompt(id)).toContain("$write-like-emily");
+  await expect.poll(selection).toContain("gemini-4-neon");
+  await page.getByText("Suggested tools & models", { exact: true }).click();
+  await btn("Swarm").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Create", { exact: true }).click();
+  await dialog.getByText("Art direction", { exact: true }).click();
+  await btn("Clear").click();
+  await btn("Presets ›").click();
+  await page.getByText(/Show why a first purchase/).click();
+  const slider = page.getByRole("slider", { name: "Team size" });
+  await slider.click();
+  await userEvent.keyboard("{End}");
+  expect(dialog.element().textContent).toContain("199 helpers");
+  await btn("Auto").click();
+  await dialog.getByText("Models", { exact: false }).first().click();
+  await btn("Review request").click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(readComposerDraftPrompt(id)).toContain("Art direction");
+  expect(readComposerDraftPrompt(id)).toContain("Helper 3");
+  expect(readComposerDraftPrompt(id)).toContain("Show why a first purchase");
+  expect(dispatchedCommands().some((c) => c.type === "message.dispatch")).toBe(false);
+});
+it("composer workflow keeps feedback and snapshots scoped to the project and environment", async () => {
+  const { FeedbackProject, ResponseFeedback, Loops, projectKey, readSnapshot } =
+    await import("./chat/ProjectLoops");
+  const { useState } = await import("react");
+  expect(projectKey("local", null)).toBeNull();
+  expect(projectKey("local", "a")).not.toBe(projectKey("remote", "a"));
+  expect(() => readSnapshot([{ name: "../unsafe" }])).toThrow();
+  expect(readSnapshot({ skills: [{ name: "design-critique", path: "ignored" }] })).toEqual([
+    { name: "design-critique", description: "" },
+  ]);
+  function Surface() {
+    const [other, set] = useState(false);
+    const project = other ? "two" : "one";
+    const scope = projectKey("fixture", project)!;
+    return (
+      <>
+        <button type="button" onClick={() => set(!other)}>
+          Switch project
+        </button>
+        <FeedbackProject value={scope}>
+          <ResponseFeedback id="same-id" text="Example response" />
+        </FeedbackProject>
+        <Loops
+          key={scope}
+          scope={scope}
+          project={project}
+          tools={other ? [] : [{ name: "design-critique", description: "Review designs" }]}
+          links={[{ name: "Repository", url: "https://example.test/repository" }]}
+          add={() => false}
+        />
+      </>
+    );
+  }
+  await using _screen = await render(<Surface />, { router: false });
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  await btn("What should we avoid?").click();
+  await btn("Busy layout").click();
+  await btn("Done").click();
+  await btn("Loops").click();
+  await expect
+    .element(page.getByRole("link", { name: "Repository" }))
+    .toHaveAttribute("href", "https://example.test/repository");
+  await btn("Skills").click();
+  await btn("Request fresh snapshot").click();
+  const close = async () => {
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  };
+  await close();
+  await btn("Switch project").click();
+  await btn("Loops").click();
+  await expect.element(page.getByText(/0 rated responses · 0 skills/)).toBeVisible();
+  await btn("Learnings").click();
+  await expect.element(page.getByText("No rated outcomes")).toBeVisible();
+  await close();
+  await btn("Switch project").click();
+  await btn("Loops").click();
+  await expect.element(page.getByText(/1 rated responses · 1 skills/)).toBeVisible();
+  await btn("Learnings").click();
+  await btn("Undo feedback").click();
+  await expect.element(page.getByText("No rated outcomes")).toBeVisible();
+});
+const decodeWorkflowProvider = Schema.decodeUnknownSync(ServerProvider);
+it("composer workflow reviews native Compare selections and rejects a concurrent draft change", async () => {
+  await import("~/index.css");
+  const { ComposerWorkflow } = await import("./chat/ComposerWorkflow");
+  const { deriveProviderInstanceEntries } = await import("~/providerInstances");
+  const { createModelSelection } = await import("@t3tools/shared/model");
+  const { useState } = await import("react");
+  const provider = decodeWorkflowProvider(CODEX_PROVIDER);
+  const entries = deriveProviderInstanceEntries([provider]);
+  const compare = vi.fn();
+  const replace = vi.fn(() => true);
+  const select = vi.fn();
+  function Surface() {
+    const [draft, set] = useState("Review the designs");
+    return (
+      <>
+        <button
+          type="button"
+          data-testid="external-edit"
+          onClick={() => set("Keep this newer draft")}
+        >
+          External edit
+        </button>
+        <ComposerWorkflow
+          draft={draft}
+          project="Fixture"
+          links={[]}
+          scope={null}
+          config={{}}
+          cwd={null}
+          entries={entries}
+          options={
+            new Map([
+              [
+                provider.instanceId,
+                provider.models.map(({ slug, name, isCustom }) => ({ slug, name, isCustom })),
+              ],
+            ])
+          }
+          disabled={() => null}
+          current={createModelSelection(provider.instanceId, "gpt-5.4")}
+          multi={null}
+          canCompare
+          select={select}
+          compare={compare}
+          replace={replace}
+        />
+      </>
+    );
+  }
+  await using _surface = await render(<Surface />, { router: false });
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  const dialog = page.getByRole("dialog");
+  const checkSpacing = () => {
+    const label = btn("Compare").element();
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const box = label.getBoundingClientRect(),
+      copy = range.getBoundingClientRect();
+    expect(copy.width).toBeGreaterThan(20);
+    expect(box.right - copy.right).toBeGreaterThan(4);
+    expect(btn("Swarm").element().getBoundingClientRect().left - copy.right).toBeGreaterThan(6);
+  };
+  checkSpacing();
+  await btn("Compare").click();
+  await expect.element(dialog).toBeVisible();
+  checkSpacing();
+  await expect.element(dialog.getByText("1/1", { exact: true })).toBeVisible();
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('[data-testid="external-edit"]')?.click();
+  });
+  await expect.element(btn("Review request")).toBeDisabled();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(replace).not.toHaveBeenCalled();
+  expect(compare).not.toHaveBeenCalled();
+  await btn("Compare").click();
+  await dialog.getByText("Models", { exact: false }).last().click();
+  await dialog.getByRole("checkbox", { name: "gpt-5.5" }).click();
+  await expect.element(btn("Review request")).toBeDisabled();
+  await dialog.getByRole("checkbox", { name: "gpt-5.5" }).click();
+  await dialog.getByText(/Skills & evaluation/).click();
+  await dialog.getByRole("textbox", { name: "Evaluation" }).fill("Check sources");
+  await dialog.getByText(/Costs & limits/).click();
+  await dialog.getByRole("textbox", { name: "Budget or limits" }).fill("10 minutes");
+  await btn("Review request").click();
+  expect(compare).toHaveBeenCalledWith(
+    ["gpt-5.4", "gpt-5.5"].map((model) => createModelSelection(provider.instanceId, model)),
+  );
+  expect(replace).toHaveBeenCalledWith(expect.stringContaining("Keep this newer draft"));
+  expect(replace).toHaveBeenCalledWith(expect.stringContaining("Answer independently"));
+  expect(replace).toHaveBeenCalledWith(expect.stringContaining("Check sources"));
+  expect(replace).toHaveBeenCalledWith(expect.stringContaining("10 minutes"));
+  expect(select).not.toHaveBeenCalled();
 });

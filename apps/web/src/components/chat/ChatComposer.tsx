@@ -1,3 +1,5 @@
+import { ComposerWorkflow } from "./ComposerWorkflow";
+import { projectKey } from "./ProjectLoops";
 import { useSkillMenu } from "./useSkillMenu";
 import { skillAliases } from "./skillGroups";
 import { SkillsCopilot } from "./SkillsCopilot";
@@ -524,6 +526,7 @@ export interface ChatComposerProps {
   reportedModelSelection?: ModelSelection | null;
   activeProjectId: ProjectId | null;
   projectName?: string | undefined;
+  projectLinks?: readonly { name: string; url: string }[];
   copilotGoal?: string | undefined;
   copilotReply?: string | undefined;
 
@@ -4938,6 +4941,48 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             </div>
 
+            {canOperateThread &&
+              !isComposerCollapsedMobile &&
+              !isComposerApprovalState &&
+              !activePendingProgress &&
+              !pendingUserInputs.length &&
+              !isEditingQueuedMessage &&
+              !speechInput.freezesEditor &&
+              !isSendBusy &&
+              !environmentUnavailable &&
+              !prompt.trimStart().startsWith("/") &&
+              !projectSelectionRequired && (
+                <ComposerWorkflow
+                  key={JSON.stringify([environmentId, activeProjectId, composerSessionKey])}
+                  scope={projectKey(environmentId, activeProjectId)}
+                  project={projectName ?? "Project"}
+                  links={props.projectLinks ?? []}
+                  draft={prompt}
+                  config={liveSkills.config}
+                  cwd={gitCwd}
+                  entries={providerInstanceEntries.filter(
+                    (entry) =>
+                      lockedProvider === null ||
+                      (entry.driverKind === lockedProvider &&
+                        (!lockedContinuationGroupKey ||
+                          entry.continuationGroupKey === lockedContinuationGroupKey)),
+                  )}
+                  options={modelOptionsByInstance}
+                  disabled={getModelDisabledReason}
+                  current={selectedModelSelection}
+                  multi={multipleModelSelections}
+                  canCompare={routeKind === "draft" && supportsMultipleModels}
+                  select={onProviderModelSelect}
+                  compare={handleMultipleModelSelectionsChangeStable}
+                  replace={(text) => {
+                    if (promptRef.current !== prompt) return false;
+                    cancelHeldSend();
+                    return applyPromptReplacementStable(0, prompt.length, text, {
+                      expectedText: prompt,
+                    });
+                  }}
+                />
+              )}
             <ComposerPromptLengthValidation
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
