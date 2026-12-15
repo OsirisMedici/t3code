@@ -17,7 +17,7 @@ import { Sheet, SheetPopup, SheetHeader, SheetTitle, SheetDescription } from "..
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
-import { searchProviderSkills } from "../../providerSkillSearch";
+import { skillMenu } from "./skillGroups";
 import {
   catalog,
   category,
@@ -55,7 +55,10 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
   const [query, setQuery] = useState("");
   const [staged, setStaged] = useState<readonly string[]>([]);
   const [filter, setFilter] = useState("");
+  const [full, setFull] = useState(false);
+  const [expanded, setExpanded] = useState("");
   const all = catalog(skills);
+  const menu = skillMenu(project, all, full);
   const available = new Map(all.map((s) => [s.name, s]));
   const { used, common, suggested, missing, matched, reason } = suggest(
     all,
@@ -71,12 +74,29 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
     Workflows: gt`Workflows`,
     Missing: gt`Missing`,
   };
-  const choices = suggested.slice(0, 3);
+  const favorites = menu
+    .shortcuts(prefs.pins, common)
+    .filter((s) => !used.includes(s.name))
+    .slice(0, menu.grouped ? 3 : 5);
+  const recommendations =
+    menu.grouped && !matched && !draft.trim() ? favorites : menu.distinct(suggested);
+  const choices =
+    menu.grouped && !matched && !draft.trim()
+      ? menu
+          .distinct(
+            [...prefs.pins.flatMap((name) => available.get(name) ?? []), ...favorites].filter(
+              (s) => !used.includes(s.name),
+            ),
+          )
+          .slice(0, 3)
+      : recommendations.slice(0, 3);
+  const title = (s: ServerProviderSkill) => menu.labelFor(s) ?? label(s);
   const pending = staged.filter((n) => available.has(n) && !used.includes(n));
   const learned = habit(prefs, new Set(available.keys()));
   const next = !draft.trim() && Boolean(reply);
   function open(t: Tab) {
     setTab(t);
+    setExpanded("");
     setQuery("");
     setFilter("");
     setStaged(t === "Suggested" && matched ? choices.map((s) => s.name) : []);
@@ -93,63 +113,89 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
     names
       .map((n) => {
         const s = available.get(n);
-        return s ? label(s) : n;
+        return s ? title(s) : n;
       })
       .join(" → ");
-  const rows = (items: readonly ServerProviderSkill[]) =>
+  const rows = (items: readonly ServerProviderSkill[], showModes = false): React.ReactNode =>
     items.map((s) => {
       const checked = pending.includes(s.name);
       const pinned = prefs.pins.includes(s.name);
       const already = used.includes(s.name);
+      const modes = showModes ? menu.modes(s) : [];
+      const active = expanded === s.name;
       return (
-        <div key={s.name} className="flex items-center gap-1 rounded-lg hover:bg-accent/60">
-          <button
-            type="button"
-            disabled={already}
-            aria-pressed={checked || already}
-            className="flex min-w-0 flex-1 items-start gap-3 rounded-lg p-2.5 text-start"
-            onClick={() => setStaged(toggle(staged, s.name))}
-          >
-            <span
-              className={
-                checked || already
-                  ? "mt-0.5 rounded bg-primary text-primary-foreground"
-                  : "mt-0.5 rounded border border-input"
-              }
+        <div key={s.name} data-skill={s.name}>
+          <div className="flex items-center gap-1 rounded-lg hover:bg-accent/60">
+            <button
+              type="button"
+              disabled={already}
+              aria-pressed={checked || already}
+              className="flex min-w-0 flex-1 items-start gap-3 rounded-lg p-2.5 text-start"
+              onClick={() => setStaged(toggle(staged, s.name))}
             >
-              {checked || already ? <Check size={16} /> : <span className="block size-3.5" />}
-            </span>
-            <span className="min-w-0">
-              <span className="block truncate text-sm font-medium">
-                {label(s)}
-                {already ? gt` · In draft` : ""}
+              <span
+                className={
+                  checked || already
+                    ? "mt-0.5 rounded bg-primary text-primary-foreground"
+                    : "mt-0.5 rounded border border-input"
+                }
+              >
+                {checked || already ? <Check size={16} /> : <span className="block size-3.5" />}
               </span>
-              <span className="block truncate text-xs text-muted-foreground">${s.name}</span>
-              <span className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-                {s.shortDescription || s.description}
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-medium">
+                  {title(s)}
+                  {already ? gt` · In draft` : ""}
+                </span>
+                <span className="block truncate text-xs text-muted-foreground">${s.name}</span>
+                <span
+                  className={
+                    menu.grouped
+                      ? "mt-1 block text-xs leading-relaxed text-muted-foreground"
+                      : "mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground"
+                  }
+                >
+                  {menu.summary(s) || s.shortDescription || s.description}
+                </span>
               </span>
-            </span>
-          </button>
-          <button
-            type="button"
-            className={action}
-            aria-label={pinned ? gt`Unpin ${{ name: label(s) }}` : gt`Pin ${{ name: label(s) }}`}
-            aria-pressed={pinned}
-            onClick={() => setPrefs((p) => ({ ...p, pins: toggle(p.pins, s.name) }))}
-          >
-            <Pin size={14} fill={pinned ? "currentColor" : "none"} />
-          </button>
+            </button>
+            <button
+              type="button"
+              className={action}
+              aria-label={pinned ? gt`Unpin ${{ name: title(s) }}` : gt`Pin ${{ name: title(s) }}`}
+              aria-pressed={pinned}
+              onClick={() => setPrefs((p) => ({ ...p, pins: toggle(p.pins, s.name) }))}
+            >
+              <Pin size={14} fill={pinned ? "currentColor" : "none"} />
+            </button>
+          </div>
+          {modes.length > 0 && (
+            <>
+              <button
+                type="button"
+                aria-expanded={active}
+                aria-label={title(s) + " · " + gt`Commands`}
+                className={action + " ms-8 mb-1 text-primary"}
+                onClick={() => setExpanded(active ? "" : s.name)}
+              >
+                <ChevronRight size={13} className={active ? "rotate-90" : ""} />
+                {gt`Commands`} {modes.length}
+              </button>
+              {active && <div className="ms-4 border-s ps-1">{rows(modes)}</div>}
+            </>
+          )}
         </div>
       );
     });
   const results =
     tab === "Library"
-      ? searchProviderSkills(all, query).filter((s) => !filter || category(s.name) === filter)
+      ? menu.search(query).filter((s) => !filter || category(s.name) === filter)
       : [];
-  const groups = tab === "Library" ? [...new Set(all.map((s) => category(s.name)))].sort() : [];
+  const groups =
+    tab === "Library" ? [...new Set(menu.top.map((s) => category(s.name)))].sort() : [];
   const compact = prefs.compact;
   const empty = !all.length;
-  const visibleResults = results.filter((s) => query || filter || !common.slice(0, 5).includes(s));
+  const visibleResults = results.filter((s) => query || filter || !favorites.includes(s));
   return (
     <div
       data-testid="skills-copilot"
@@ -181,11 +227,11 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
             <button
               type="button"
               key={s.name}
-              aria-description={s.shortDescription || s.description}
               className={cn(action, "shrink-0 whitespace-nowrap")}
+              aria-description={menu.summary(s) || s.shortDescription || s.description}
               onClick={() => apply([s.name])}
             >
-              {label(s)}
+              {title(s)}
             </button>
           ))}
           {learned && (
@@ -265,7 +311,7 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
           <SheetHeader>
             <SheetTitle>{gt`Skills Copilot`}</SheetTitle>
             <SheetDescription>
-              {gt`${{ project }} · ${{ count: all.length }} available · Only adds to your draft`}
+              {gt`${{ project }} · ${{ count: menu.top.length }} available · Only adds to your draft`}
             </SheetDescription>
           </SheetHeader>
           <div className="flex gap-1 overflow-x-auto border-b px-3 pb-2">
@@ -296,10 +342,27 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
                     className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none"
                     placeholder={gt`Find a skill or describe a task`}
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => {
+                      setQuery(e.target.value);
+                      if (menu.supported) setFilter("");
+                    }}
                   />
                 </label>
                 <div className="mt-3 flex flex-wrap gap-1">
+                  {menu.supported && (
+                    <button
+                      className={action + " border"}
+                      type="button"
+                      aria-pressed={full}
+                      onClick={() => {
+                        setFull(!full);
+                        setFilter("");
+                        setExpanded("");
+                      }}
+                    >
+                      {full ? gt`Compact` : gt`Show all`} {full ? null : all.length}
+                    </button>
+                  )}
                   {["", ...groups].map((g) => (
                     <button
                       type="button"
@@ -312,16 +375,16 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
                     </button>
                   ))}
                 </div>
-                {!query && !filter && common.length > 0 && (
+                {!query && !filter && favorites.length > 0 && (
                   <>
                     <h3 className={heading}>{gt`For ${{ project }}`}</h3>
-                    {rows(common.slice(0, 5))}
+                    {rows(favorites, true)}
                   </>
                 )}
                 {visibleResults.length > 0 && (
                   <h3 className={heading}>{gt`${{ count: visibleResults.length }} skills`}</h3>
                 )}
-                {rows(visibleResults)}
+                {rows(visibleResults, !query)}
                 {!results.length && (
                   <button
                     type="button"
@@ -348,7 +411,7 @@ export function SkillsCopilot({ skills, storageKey, draft, goal, reply, project,
                 <p className="mb-3 text-sm">
                   {reason ?? gt`Choose the skills you want to include.`}
                 </p>
-                {rows(suggested.slice(0, 8))}
+                {rows(recommendations.slice(0, 8))}
                 <button
                   type="button"
                   className={action + " mt-3"}

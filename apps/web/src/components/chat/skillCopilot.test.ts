@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vite-plus/test";
+import { skillMenu } from "./skillGroups";
 import { catalog, initial, habit, groupKey, mentioned, suggest, workflows } from "./skillCopilot";
 
 const pool = [
@@ -95,5 +96,26 @@ describe("Skills Copilot", () => {
   });
   it("provides all six starter workflows", () => {
     expect(new Set(workflows.map(([name]) => name)).size).toBe(6);
+  });
+});
+
+describe("ScaleHQ command groups", () => {
+  it("keeps exact mode tokens and never hides a child with no parent", () => {
+    const available = catalog(
+      ["chief", "night-chief", "interrogate", "visible-test", "team-ea", "plugin:custom"].map(
+        (name) => ({ name, enabled: true, path: "/skills/" + name }),
+      ),
+    );
+    const menu = skillMenu("ScaleHQ", available, false);
+    expect(names(menu.top)).toEqual(["chief", "interrogate", "team-ea", "plugin:custom"]);
+    expect(names(menu.top.flatMap((s) => [s, ...menu.modes(s)]))).toEqual(names(available));
+    expect(menu.search("/visible-test")[0]?.name).toBe("visible-test");
+    expect(menu.search("Test visually")[0]?.name).toBe("visible-test");
+    expect(mentioned("$night-chief $visible-test", available)).toEqual([
+      "night-chief",
+      "visible-test",
+    ]);
+    expect(skillMenu("ScaleHQ", available, true).top).toEqual(available);
+    expect(skillMenu("Other", available, false).top).toEqual(available);
   });
 });
