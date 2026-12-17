@@ -639,6 +639,8 @@ const MAX_BATCH_RESULT_BYTES = 24_000;
 
 const AGENT_TAB_LIMIT = 8;
 const SERVER_TAB_LIMIT = 32;
+// An isolated background check should not have to take over a user's tab.
+const BACKGROUND_TAB_RESERVE = 2;
 const AGENT_TAB_IDLE_MS = 30 * 60 * 1000;
 const IDLE_SWEEP_INTERVAL = "1 minute";
 
@@ -2168,16 +2170,18 @@ const make = Effect.gen(function* () {
 
   const openingReservations = () =>
     [...pendingTabs.entries()].filter(([key]) => !tabs.has(key)).map(([, pending]) => pending);
-  const serverAtTabLimit = () => tabs.size + openingReservations().length >= SERVER_TAB_LIMIT;
-  const agentAtTabLimit = (agentSessionId: string) =>
+  const serverAtTabLimit = (reserve = 0) =>
+    tabs.size + openingReservations().length >= SERVER_TAB_LIMIT + reserve;
+  const agentTabCount = (agentSessionId: string) =>
     [...tabs.values()].filter((tab) => tab.control.agentId === agentSessionId).length +
-      openingReservations().filter((pending) => pending.agentId === agentSessionId).length >=
-    AGENT_TAB_LIMIT;
-  const atTabLimit = (agentSessionId: string) =>
-    serverAtTabLimit() || agentAtTabLimit(agentSessionId);
+    openingReservations().filter((pending) => pending.agentId === agentSessionId).length;
+  const agentAtTabLimit = (agentSessionId: string) =>
+    agentTabCount(agentSessionId) >= AGENT_TAB_LIMIT;
 
-  const assertTabCapacity = (agentSessionId: string) => {
-    if (atTabLimit(agentSessionId))
+  const assertTabCapacity = (agentSessionId: string, background: boolean) => {
+    // Count pending launches as well. The check and reservation must stay synchronous.
+    const reserve = background && agentTabCount(agentSessionId) === 0 ? BACKGROUND_TAB_RESERVE : 0;
+    if (serverAtTabLimit(reserve) || agentAtTabLimit(agentSessionId))
       throw new BrowserControlInterrupted({
         message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
         reason: "tabLimit",
@@ -2222,7 +2226,7 @@ const make = Effect.gen(function* () {
   // A Playwright launch must settle before its capacity can be released.
   const openTab = Effect.fn("ServerBrowser.openTab")(function* (
     input: Parameters<typeof manager.open>[0],
-    options: { readonly reclaimIdleSlot?: boolean } = {},
+    options: { readonly reclaimIdleSlot?: boolean; readonly background?: boolean } = {},
   ) {
     let key: string = NodeCrypto.randomUUID();
     const reservation = { agentId: input.automationOwner ?? null };
@@ -2238,7 +2242,7 @@ const make = Effect.gen(function* () {
             ) {
               await freeIdleAgentSlot(input.automationOwner);
             }
-            assertTabCapacity(input.automationOwner);
+            assertTabCapacity(input.automationOwner, options.background === true);
           }
           pendingTabs.set(key, reservation);
         },
@@ -3129,7 +3133,9 @@ const make = Effect.gen(function* () {
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
         const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
-        if (!existing) closeIdleAgentTabs();
+        const reveal = open.open ?? open.show;
+        const background = !reuse && reveal === false && open.profileId !== undefined;
+        if (!existing && !background) closeIdleAgentTabs();
         const tab =
           existing ??
           (await runPromise(
@@ -3142,7 +3148,7 @@ const make = Effect.gen(function* () {
                 reveal: false,
                 automationOwner: request.agentSessionId,
               },
-              { reclaimIdleSlot: true },
+              { reclaimIdleSlot: !background, background },
             ),
           ));
         if (existing?.dialog)
@@ -3184,7 +3190,6 @@ const make = Effect.gen(function* () {
                   throw cause;
                 });
             }
-            const reveal = open.open ?? open.show;
             let shown: Promise<void> | undefined;
             if (reveal !== false) {
               await runPromise(
