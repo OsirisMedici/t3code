@@ -3823,6 +3823,56 @@ it.effect("failed session and browser launches release capacity, as does closing
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "a fresh background session can open one tab at capacity without closing another tab",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const broker = yield* Broker.PreviewAutomationBroker;
+        const manager = yield* Manager.PreviewManager;
+        yield* ServerBrowser.ServerBrowser;
+        yield* Effect.yieldNow;
+        const open = (session: string, background = true) =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope: asSession(session),
+            operation: "open",
+            input: { reuseExistingTab: false, open: !background, profileId: "default" },
+          });
+        const list = () => manager.list({ threadId: scope.thread.threadId });
+        for (let index = 0; index < 32; index++) yield* open(`busy-${Math.floor(index / 8)}`);
+        const before = (yield* list()).sessions.map((s) => s.tabId);
+        expect(before).toHaveLength(32);
+        expect(yield* open("busy-0").pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+        expect(yield* open("foreground", false).pipe(Effect.flip)).toMatchObject({
+          reason: "tabLimit",
+        });
+        const first = yield* open("monitor");
+        expect(first.tabs?.find((tab) => tab.tabId === first.tabId)).toMatchObject({
+          profileId: "default",
+          ownedByCaller: true,
+          visible: false,
+        });
+        expect(yield* open("monitor").pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+        const contenders = yield* Effect.all(
+          [open("other-monitor").pipe(Effect.result), open("racing-monitor").pipe(Effect.result)],
+          { concurrency: "unbounded" },
+        );
+        expect(contenders.map((result) => result._tag).sort()).toEqual(["Failure", "Success"]);
+        expect(yield* open("overflow").pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+        yield* broker.invoke({
+          scope: asSession("monitor"),
+          operation: "close",
+          tabId: PreviewTabId.make(first.tabId!),
+          input: {},
+        });
+        yield* open("next-run");
+        const after = (yield* list()).sessions.map((s) => s.tabId);
+        expect(after).toHaveLength(34);
+        expect(after).toEqual(expect.arrayContaining(before));
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a full server takes back the slot of the longest idle agent tab nobody views", () =>
   Effect.scoped(
     Effect.gen(function* () {
