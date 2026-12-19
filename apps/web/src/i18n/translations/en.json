@@ -8263,7 +8263,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8272,7 +8276,11 @@
           [
             "term",
             "select",
-            { "cr": "change requests", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13418,7 +13426,17 @@
   "ec4bf0bce12d6b9c": "Linking...",
   "3e42814d5a07cf27": "Link",
   "2fa87a620c5db1e0": "Link pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " wants to merge into ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " wants to merge into ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Could not save maintainer access",
   "0132728080519974": [
     "Failed to copy ",
@@ -15098,7 +15116,14 @@
   "90084d8fffa782d8": "Linked by you",
   "d7ed527e069220cf": "Created from this thread",
   "8f6d43742110dd63": "Linked by the agent",
-  "a3d03da7c8b9912e": ["linked", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "linked",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Found in the stack",
   "edd5611a96a67013": "Dismissed",
   "3d6039f3e56f6448": "Waiting for host state",
@@ -15130,10 +15155,24 @@
   "5f029a6440de2840": "Linked items unavailable",
   "f4c3f09d10b451b3": "The thread's environment is not available.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " linked"], "other": [["count"], " linked"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " linked"],
+        "other": [["count"], " linked"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " open"], "other": [["count"], " open"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open"],
+        "other": [["count"], " open"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts",
   "15a560968264b0ed": "Open",
@@ -15824,7 +15863,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -23419,8 +23467,23 @@
   "a0a40e4f3b7652dd": [["label"], " entries"],
   "6bfbb7478e35f0f6": "dictionary",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" ", "via", " ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "via",
+        " ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Couldn't insert skill instructions. Choose a complete, readable local skill file.",
   "c626556267b04869": "Dictation wasn’t sent. Secure or remove the keys in the original draft, then send again.",
@@ -23444,11 +23507,21 @@
     " owner in Source control settings."
   ],
   "a21254b9f28477f8": [["label"], " account for ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Default (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Default (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Default",
   "9074ac3bf0bf490a": [
     "This login is no longer signed in, so ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " uses the default account."
   ],
   "4e1b110c75783939": "Clear override",
@@ -23463,5 +23536,103 @@
   "db7510b9fd01d062": "Overrides",
   "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
   "1c62629150f90c20": "All of this owner's repositories",
-  "d474542c17ada902": "Add override"
+  "d474542c17ada902": "Add override",
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Used computer controls ", ["count"], " time"],
+        "other": ["Used computer controls ", ["count"], " times"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to use computer controls ", ["count"], " time"],
+        "other": ["Tried to use computer controls ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Checked computer access",
+        "declined": "Declined to check computer access",
+        "failed": "Failed to check computer access",
+        "inProgress": "Checking computer access",
+        "other": "Checking computer access",
+        "stopped": "Stopped checking computer access"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read a Mac app",
+        "declined": "Declined to read a Mac app",
+        "failed": "Failed to read a Mac app",
+        "inProgress": "Reading a Mac app",
+        "other": "Reading a Mac app",
+        "stopped": "Stopped reading a Mac app"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Used a Mac app",
+        "declined": "Declined to use a Mac app",
+        "failed": "Failed to use a Mac app",
+        "inProgress": "Using a Mac app",
+        "other": "Using a Mac app",
+        "stopped": "Stopped using a Mac app"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Opened a Mac app",
+        "declined": "Declined to open a Mac app",
+        "failed": "Failed to open a Mac app",
+        "inProgress": "Opening a Mac app",
+        "other": "Opening a Mac app",
+        "stopped": "Stopped opening a Mac app"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Check computer access",
+  "bda9f19d146fc4d1": "Read a Mac app",
+  "e59697563e24bb0f": "Use a Mac app",
+  "d1f938fc0cedf9ae": "Open a Mac app",
+  "df451b1725174687": "Computer use needs an environment running macOS.",
+  "05ec48e8b1abde31": "Let agents read and operate allowed Mac apps on this machine in the background, also when you connect remotely. macOS must grant T3 Code Accessibility permission. Applies when the agent session next starts.",
+  "c352c78ef8bd5ffd": "Reset agent computer access to default",
+  "c2887cc619de2abe": "Agent computer access",
+  "f70749de3f44bf0d": "Let agents open, read, and control any Mac app on this machine, including apps installed later. Turn this off to allow only the list below.",
+  "0a08e35f24757f93": "Reset allow all computer apps to default",
+  "59068c3232c373b7": "Allow all computer apps",
+  "30f075d7c6112bec": "Used when Allow all computer apps is off. Enter exact app names, separated by commas. An empty list allows no apps.",
+  "25dd14e155efd440": "Reset allowed computer apps to default",
+  "54a5d5ecf78d4023": "Allowed computer apps",
+  "a19e687b545d168d": "Calculator, TextEdit",
+  "07775537f342c75f": "Let agents capture an allowed app's window, even behind other windows. Also needs macOS Screen Recording permission. Keep off for text-only control.",
+  "b086029a815ef028": "Reset allow computer screen captures to default",
+  "049bfe026afee8da": "Allow computer screen captures",
+  "c030f90780059145": "native macOS accessibility remote control computer use",
+  "b94a6a0740ec18f9": "native macOS allowlist whitelist any every app computer use approval",
+  "cf11bc0f60185194": "native macOS allowlist computer use",
+  "70b3188eb73c0b6a": "screenshots screen recording computer use"
 }

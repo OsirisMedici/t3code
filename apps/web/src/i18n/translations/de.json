@@ -13778,7 +13778,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -15357,7 +15367,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15386,10 +15403,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16089,7 +16120,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -23798,8 +23838,21 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
@@ -23823,11 +23876,21 @@
     " in den Versionskontrolle-Einstellungen."
   ],
   "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " das Standardkonto."
   ],
   "4e1b110c75783939": "Überschreibung entfernen",
@@ -23842,5 +23905,103 @@
   "db7510b9fd01d062": "Überschreibungen",
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
-  "d474542c17ada902": "Überschreibung hinzufügen"
+  "d474542c17ada902": "Überschreibung hinzufügen",
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Computersteuerung ", ["count"], "-mal verwendet"],
+        "other": ["Computersteuerung ", ["count"], "-mal verwendet"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, die Computersteuerung ", ["count"], "-mal zu verwenden"],
+        "other": ["Versucht, die Computersteuerung ", ["count"], "-mal zu verwenden"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Computerzugriff geprüft",
+        "declined": "Prüfen des Computerzugriffs abgelehnt",
+        "failed": "Computerzugriff konnte nicht geprüft werden",
+        "inProgress": "Computerzugriff wird geprüft",
+        "other": "Computerzugriff wird geprüft",
+        "stopped": "Prüfen des Computerzugriffs abgebrochen"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Eine Mac-App gelesen",
+        "declined": "Lesen einer Mac-App abgelehnt",
+        "failed": "Mac-App konnte nicht gelesen werden",
+        "inProgress": "Mac-App wird gelesen",
+        "other": "Mac-App wird gelesen",
+        "stopped": "Lesen einer Mac-App abgebrochen"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Eine Mac-App verwendet",
+        "declined": "Verwenden einer Mac-App abgelehnt",
+        "failed": "Mac-App konnte nicht verwendet werden",
+        "inProgress": "Mac-App wird verwendet",
+        "other": "Mac-App wird verwendet",
+        "stopped": "Verwenden einer Mac-App abgebrochen"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Eine Mac-App geöffnet",
+        "declined": "Öffnen einer Mac-App abgelehnt",
+        "failed": "Mac-App konnte nicht geöffnet werden",
+        "inProgress": "Mac-App wird geöffnet",
+        "other": "Mac-App wird geöffnet",
+        "stopped": "Öffnen einer Mac-App abgebrochen"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Computerzugriff prüfen",
+  "bda9f19d146fc4d1": "Mac-App lesen",
+  "e59697563e24bb0f": "Mac-App verwenden",
+  "d1f938fc0cedf9ae": "Mac-App öffnen",
+  "df451b1725174687": "Die Computersteuerung erfordert eine Umgebung mit macOS.",
+  "05ec48e8b1abde31": "Ermöglicht Agenten, erlaubte Mac-Apps auf diesem Gerät im Hintergrund zu lesen und zu bedienen, auch bei Fernverbindung. macOS muss T3 Code die Berechtigung „Bedienungshilfen“ erteilen. Gilt ab dem nächsten Start der Agentensitzung.",
+  "c352c78ef8bd5ffd": "Computerzugriff für Agenten auf Standard zurücksetzen",
+  "c2887cc619de2abe": "Computerzugriff für Agenten",
+  "f70749de3f44bf0d": "Ermöglicht Agenten, jede Mac-App auf diesem Gerät zu öffnen, zu lesen und zu steuern, einschließlich später installierter Apps. Deaktiviere diese Option, um nur die Liste unten zuzulassen.",
+  "0a08e35f24757f93": "Alle Computer-Apps zulassen auf Standard zurücksetzen",
+  "59068c3232c373b7": "Alle Computer-Apps zulassen",
+  "30f075d7c6112bec": "Wird verwendet, wenn „Alle Computer-Apps zulassen“ deaktiviert ist. Gib exakte App-Namen durch Kommas getrennt ein. Eine leere Liste erlaubt keine Apps.",
+  "25dd14e155efd440": "Erlaubte Computer-Apps auf Standard zurücksetzen",
+  "54a5d5ecf78d4023": "Erlaubte Computer-Apps",
+  "a19e687b545d168d": "Rechner, TextEdit",
+  "07775537f342c75f": "Ermöglicht Agenten, das Fenster einer erlaubten App aufzunehmen, auch hinter anderen Fenstern. Erfordert zusätzlich die macOS-Berechtigung „Bildschirmaufnahme“. Für reine Textsteuerung deaktiviert lassen.",
+  "b086029a815ef028": "Bildschirmaufnahmen für Computersteuerung auf Standard zurücksetzen",
+  "049bfe026afee8da": "Bildschirmaufnahmen für Computersteuerung zulassen",
+  "c030f90780059145": "nativ macOS Bedienungshilfen Fernsteuerung Computersteuerung",
+  "b94a6a0740ec18f9": "nativ macOS Zulassungsliste Whitelist alle jede App Computersteuerung Genehmigung",
+  "cf11bc0f60185194": "nativ macOS Zulassungsliste Computersteuerung",
+  "70b3188eb73c0b6a": "Screenshots Bildschirmaufnahme Computersteuerung"
 }

@@ -8402,7 +8402,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitud de cambios", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8411,7 +8415,11 @@
           [
             "term",
             "select",
-            { "cr": "solicitudes de cambios", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -13629,7 +13637,17 @@
   "ec4bf0bce12d6b9c": "Vinculando...",
   "3e42814d5a07cf27": "Vincular",
   "2fa87a620c5db1e0": "Vincular pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " quiere fusionar en ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " quiere fusionar en ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "No se pudo guardar el acceso de los mantenedores",
   "0132728080519974": [
     "No se pudo copiar el enlace de la ",
@@ -15286,7 +15304,14 @@
   "90084d8fffa782d8": "Vinculada por ti",
   "d7ed527e069220cf": "Creada desde este hilo",
   "8f6d43742110dd63": "Vinculada por el agente",
-  "a3d03da7c8b9912e": ["vinculada", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "vinculada",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Encontrada en la pila",
   "edd5611a96a67013": "Descartada",
   "3d6039f3e56f6448": "Esperando el estado del host",
@@ -15319,10 +15344,24 @@
   "5f029a6440de2840": "Elementos vinculados no disponibles",
   "f4c3f09d10b451b3": "El entorno del hilo no está disponible.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " vinculada"], "other": [["count"], " vinculadas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " vinculada"],
+        "other": [["count"], " vinculadas"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " abierta"], "other": [["count"], " abiertas"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " abierta"],
+        "other": [["count"], " abiertas"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Siguiendo: el agente se activa cuando terminan las comprobaciones, alguien comenta o la rama tiene conflictos",
   "15a560968264b0ed": "Abrir",
@@ -16015,7 +16054,16 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -23727,8 +23775,21 @@
   "a0a40e4f3b7652dd": ["Entradas del ", ["label"]],
   "6bfbb7478e35f0f6": "diccionario",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" a través de ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " a través de ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
@@ -23752,11 +23813,21 @@
     " en la configuración de Control de versiones."
   ],
   "a21254b9f28477f8": ["Cuenta de ", ["label"], " para ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Predeterminada (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Predeterminada (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Predeterminada",
   "9074ac3bf0bf490a": [
     "Este inicio de sesión ya no está activo, así que ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " usa la cuenta predeterminada."
   ],
   "4e1b110c75783939": "Quitar anulación",
@@ -23771,5 +23842,103 @@
   "db7510b9fd01d062": "Anulaciones",
   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "1c62629150f90c20": "Todos los repositorios de este propietario",
-  "d474542c17ada902": "Añadir anulación"
+  "d474542c17ada902": "Añadir anulación",
+  "84b62d969ad8102a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se usaron los controles del ordenador ", ["count"], " vez"],
+        "other": ["Se usaron los controles del ordenador ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "3367ba3a1439e17b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó usar los controles del ordenador ", ["count"], " vez"],
+        "other": ["Intentó usar los controles del ordenador ", ["count"], " veces"]
+      }
+    ]
+  ],
+  "7c15ab8d94cfc3a4": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se comprobó el acceso al ordenador",
+        "declined": "Se rechazó comprobar el acceso al ordenador",
+        "failed": "No se pudo comprobar el acceso al ordenador",
+        "inProgress": "Comprobando el acceso al ordenador",
+        "other": "Comprobando el acceso al ordenador",
+        "stopped": "Se dejó de comprobar el acceso al ordenador"
+      }
+    ]
+  ],
+  "348578075e2aa888": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se leyó una app de Mac",
+        "declined": "Se rechazó leer una app de Mac",
+        "failed": "No se pudo leer una app de Mac",
+        "inProgress": "Leyendo una app de Mac",
+        "other": "Leyendo una app de Mac",
+        "stopped": "Se dejó de leer una app de Mac"
+      }
+    ]
+  ],
+  "cf3f7996960323b8": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se usó una app de Mac",
+        "declined": "Se rechazó usar una app de Mac",
+        "failed": "No se pudo usar una app de Mac",
+        "inProgress": "Usando una app de Mac",
+        "other": "Usando una app de Mac",
+        "stopped": "Se dejó de usar una app de Mac"
+      }
+    ]
+  ],
+  "47f8ef2adb6f9c6d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se abrió una app de Mac",
+        "declined": "Se rechazó abrir una app de Mac",
+        "failed": "No se pudo abrir una app de Mac",
+        "inProgress": "Abriendo una app de Mac",
+        "other": "Abriendo una app de Mac",
+        "stopped": "Se dejó de abrir una app de Mac"
+      }
+    ]
+  ],
+  "9cf28c0eb4d87302": "Comprobar acceso al ordenador",
+  "bda9f19d146fc4d1": "Leer una app de Mac",
+  "e59697563e24bb0f": "Usar una app de Mac",
+  "d1f938fc0cedf9ae": "Abrir una app de Mac",
+  "df451b1725174687": "El uso del ordenador requiere un entorno con macOS.",
+  "05ec48e8b1abde31": "Permite que los agentes lean y controlen apps de Mac permitidas en este equipo en segundo plano, también cuando te conectas de forma remota. macOS debe conceder a T3 Code permiso de Accesibilidad. Se aplica la próxima vez que se inicie la sesión del agente.",
+  "c352c78ef8bd5ffd": "Restablecer el acceso de agentes al ordenador al valor predeterminado",
+  "c2887cc619de2abe": "Acceso de agentes al ordenador",
+  "f70749de3f44bf0d": "Permite que los agentes abran, lean y controlen cualquier app de Mac en este equipo, incluidas las apps instaladas más adelante. Desactívalo para permitir solo la lista de abajo.",
+  "0a08e35f24757f93": "Restablecer permitir todas las apps del ordenador al valor predeterminado",
+  "59068c3232c373b7": "Permitir todas las apps del ordenador",
+  "30f075d7c6112bec": "Se usa cuando Permitir todas las apps del ordenador está desactivado. Introduce nombres exactos de apps separados por comas. Una lista vacía no permite ninguna app.",
+  "25dd14e155efd440": "Restablecer las apps permitidas del ordenador al valor predeterminado",
+  "54a5d5ecf78d4023": "Apps permitidas del ordenador",
+  "a19e687b545d168d": "Calculadora, TextEdit",
+  "07775537f342c75f": "Permite que los agentes capturen la ventana de una app permitida, incluso detrás de otras ventanas. También requiere el permiso de Grabación de pantalla de macOS. Déjalo desactivado para control solo de texto.",
+  "b086029a815ef028": "Restablecer permitir capturas de pantalla del ordenador al valor predeterminado",
+  "049bfe026afee8da": "Permitir capturas de pantalla del ordenador",
+  "c030f90780059145": "nativo macOS accesibilidad control remoto uso del ordenador",
+  "b94a6a0740ec18f9": "nativo macOS lista permitida cualquier app uso del ordenador aprobación",
+  "cf11bc0f60185194": "nativo macOS lista permitida uso del ordenador",
+  "70b3188eb73c0b6a": "capturas de pantalla grabación de pantalla uso del ordenador"
 }
