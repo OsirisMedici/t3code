@@ -1,3 +1,5 @@
+import { SkillsCopilot } from "./SkillsCopilot";
+import { recordSelection } from "./skillCopilot";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -558,6 +560,8 @@ export interface ChatComposerProps {
   reportedModelSelection?: ModelSelection | null;
   activeProjectId: ProjectId | null;
   projectName?: string | undefined;
+  copilotGoal?: string | undefined;
+  copilotReply?: string | undefined;
 
   compactThreadUnavailable: boolean;
   compactDisabled: boolean;
@@ -1316,6 +1320,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
+  const copilotKey = JSON.stringify([
+    "t3.copilot.v1",
+    environmentId,
+    activeProjectId,
+    selectedProviderEntry?.instanceId,
+  ]);
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
@@ -3001,9 +3011,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
+    const submittedPrompt = promptRef.current;
     const submission = submitComposerDraft({
       resolve: m,
-      prompt: promptRef.current,
+      prompt: submittedPrompt,
       submissionTarget,
       event,
       onSend: (sendEvent) => {
@@ -3024,6 +3035,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
+    if (activeProjectId && !isEditingQueuedMessage && canOperateThread)
+      recordSelection(copilotKey, submittedPrompt, selectedProviderSkills);
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -5041,6 +5054,41 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             ) : null}
 
+            {canOperateThread &&
+              activeProjectId &&
+              !isComposerCollapsedMobile &&
+              !projectSelectionRequired &&
+              !isComposerApprovalState &&
+              !showProviderUnavailable &&
+              !activePendingProgress &&
+              pendingUserInputs.length === 0 &&
+              !isEditingQueuedMessage &&
+              !speechInput.freezesEditor &&
+              !isSendBusy &&
+              !environmentUnavailable &&
+              !prompt.trimStart().startsWith("/") && (
+                <div className="px-2 pt-1.5 sm:px-3">
+                  <SkillsCopilot
+                    key={copilotKey + composerSessionKey}
+                    storageKey={copilotKey}
+                    project={projectName ?? "Project"}
+                    skills={selectedProviderSkills}
+                    draft={prompt}
+                    goal={freshSessionArmed ? "" : (props.copilotGoal ?? "")}
+                    reply={
+                      freshSessionArmed || phase === "running" || phase === "connecting"
+                        ? ""
+                        : (props.copilotReply ?? "")
+                    }
+                    insert={(prefix) =>
+                      promptRef.current === prompt &&
+                      applyPromptReplacementStable(0, 0, prefix, {
+                        expandedCursorAfterReplace: prefix.length + prompt.length,
+                      })
+                    }
+                  />
+                </div>
+              )}
             <div
               ref={(node) => {
                 setComposerMenuAnchor(node);
