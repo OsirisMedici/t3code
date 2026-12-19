@@ -49,6 +49,7 @@
         "sign-macos.ts",
         "prepare-server-compile-cache.cjs",
         "smoke-desktop-app.ts",
+        "t3-skills.ts",
         "verify-windows-desktop-artifact.ts",
       ],
       // The `t3` npm package's files: copied into the package, never imported.

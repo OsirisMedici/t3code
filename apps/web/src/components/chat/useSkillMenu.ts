@@ -55,9 +55,8 @@ export function useSkillMenu(scope: string) {
         }
       } catch {
         if (alive) setFailed(true);
-      } finally {
-        reading = false;
       }
+      reading = false;
     }
     void refresh();
     const timer = window.setInterval(() => void refresh(), 1200);

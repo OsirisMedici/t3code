@@ -1,7 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts";
 
-
 const MAX_RECENT_MESSAGES = 6;
 const MAX_CONVERSATION_CHARS = 5_800;
 const MAX_USER_MESSAGE_CHARS = 1_200;

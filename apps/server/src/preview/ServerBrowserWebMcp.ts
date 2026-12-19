@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off - Playwright/CDP callbacks run outside the Effect runtime.
+// oxlint-disable effecttsgo/global-timers -- Playwright/CDP callbacks run outside the Effect runtime.
 
 import type {
   PreviewAutomationWebMcpCallInput,

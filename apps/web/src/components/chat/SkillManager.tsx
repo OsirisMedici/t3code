@@ -92,41 +92,41 @@ function Editor({
     choose(from);
   };
   const act = async (action: "save" | "history" | "restore", restore?: number) => {
-    wait(true);
     fail("");
+    if (
+      action === "save" &&
+      Object.values(current.skills ?? {}).some(
+        (r) => r.command && names.some((n) => n.toLowerCase() === r.command?.toLowerCase()),
+      )
+    ) {
+      fail(gt`Could not save or load. Check the fields and reload the latest revision.`);
+      return;
+    }
+    wait(true);
     try {
       if (action === "history") {
         showHistory(await requestMenu({ scope: key, action }));
-        return;
+      } else {
+        if (action === "save") parseMenu(current);
+        const saved = await requestMenu({
+          action,
+          scope: key,
+          version: base.version,
+          ...(action === "save"
+            ? { config: local, message: gt`Menu editor` }
+            : { restore: restore ?? 0 }),
+        });
+        live.save(target, saved);
+        edit(null);
+        bump((n) => n + 1);
+        showHistory(null);
+        choose("");
+        add(false);
       }
-      if (action === "save") {
-        parseMenu(current);
-        if (
-          Object.values(current.skills ?? {}).some(
-            (r) => r.command && names.some((n) => n.toLowerCase() === r.command?.toLowerCase()),
-          )
-        )
-          throw new Error("Command already in use");
-      }
-      const saved = await requestMenu({
-        action,
-        scope: key,
-        version: base.version,
-        ...(action === "save"
-          ? { config: local, message: gt`Menu editor` }
-          : { restore: restore ?? 0 }),
-      });
-      live.save(target, saved);
-      edit(null);
-      bump((n) => n + 1);
-      showHistory(null);
-      choose("");
-      add(false);
     } catch {
       fail(gt`Could not save or load. Check the fields and reload the latest revision.`);
-    } finally {
-      wait(false);
     }
+    wait(false);
   };
   const group = item.parent ?? defaultParent(project, name);
   const metric = gt`Revision ${{ version: record.version }}`;

@@ -144,7 +144,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (!activeThreadRef) return false;
     const panels = useRightPanelStore.getState();
     const { surfaces } = selectThreadRightPanelState(panels.byThreadKey, activeThreadRef);
-    const hidden = hiddenBackgroundPreviewSessions(activePreviewState, surfaces);
+    const hidden = hiddenBackgroundPreviewSessions(
+      readThreadPreviewState(activeThreadRef),
+      surfaces,
+    );
     if (hidden.length === 0) return false;
     // Open older hidden tabs first so the most active background tab becomes active.
     for (const tab of [...hidden].reverse()) {

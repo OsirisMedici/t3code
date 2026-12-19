@@ -5,6 +5,7 @@ import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderCapabilities,
@@ -2960,12 +2961,21 @@ it.effect(
       const state = yield* Ref.make(emptyState);
       const generatedInputs =
         yield* Queue.unbounded<TextGeneration.PromptSuggestionGenerationInput>();
-      const textGenerationLayer = Layer.mock(TextGeneration.TextGeneration)({
-        generatePromptSuggestion: (input) =>
-          Queue.offer(generatedInputs, input).pipe(
-            Effect.as({ suggestion: "yes, push the branch and open a PR" }),
-          ),
-      });
+      const textGenerationLayer = Layer.succeed(
+        TextGeneration.TextGeneration,
+        TextGeneration.TextGeneration.of({
+          generateCommitMessage: () => Effect.succeed({ subject: "chore", body: "" }),
+          generatePrContent: () => Effect.succeed({ title: "PR", body: "" }),
+          generateBranchName: () => Effect.succeed({ branch: "chore/test" }),
+          generateThreadTitle: () => Effect.succeed({ title: "Test thread" }),
+          generateReviewGuide: () => Effect.succeed({ stops: [] }),
+          generateTranscriptionPostProcessing: () => Effect.succeed({ transcription: "" }),
+          generatePromptSuggestion: (input) =>
+            Queue.offer(generatedInputs, input).pipe(
+              Effect.as({ suggestion: "yes, push the branch and open a PR" }),
+            ),
+        }),
+      );
       const serverSettingsLayer = ServerSettings.layerTest({
         promptSuggestionsEnabled: true,
       });

@@ -900,26 +900,20 @@ describe("diff-only text snapshots, filtering, and WebMCP", () => {
         <p id="form-result"></p>
       </main>
     `);
-    await page.evaluate(() => {
-      const form = document.querySelector("form")!;
+    await page.evaluate(`(() => {
+      const form = document.querySelector("form");
       form.addEventListener("submit", (event) => {
         event.preventDefault();
         const data = new FormData(form);
-        document.getElementById("form-result")!.textContent = JSON.stringify({
+        document.getElementById("form-result").textContent = JSON.stringify({
           title: data.get("title"),
           priority: data.get("priority"),
-          notify: (form.querySelector('input[name="notify"]') as HTMLInputElement).checked,
+          notify: form.querySelector('input[name="notify"]').checked,
         });
       });
 
       const controller = new AbortController();
-      void (
-        document as unknown as {
-          modelContext: {
-            registerTool: (tool: unknown, options?: { signal?: AbortSignal }) => Promise<void>;
-          };
-        }
-      ).modelContext.registerTool(
+      void document.modelContext.registerTool(
         {
           name: "lookup_order",
           description: "Fetches order details by ID",
@@ -929,7 +923,7 @@ describe("diff-only text snapshots, filtering, and WebMCP", () => {
             required: ["id"],
           },
           annotations: { readOnlyHint: true },
-          execute: async (args: { id: number }) => ({
+          execute: async (args) => ({
             id: args.id,
             note: "leaked super-secret-token",
             inline: "data:text/plain;base64,SGVsbG8=",
@@ -938,19 +932,15 @@ describe("diff-only text snapshots, filtering, and WebMCP", () => {
         { signal: controller.signal },
       );
 
-      void (
-        document as unknown as {
-          modelContext: { registerTool: (tool: unknown) => Promise<void> };
-        }
-      ).modelContext.registerTool({
+      void document.modelContext.registerTool({
         name: "huge_payload",
         description: "Returns a payload larger than 64 KB",
         inputSchema: { type: "object", properties: {} },
         execute: () => ({ blob: "x".repeat(70_000) }),
       });
 
-      (window as unknown as { __abortLookup: () => void }).__abortLookup = () => controller.abort();
-    });
+      window.__abortLookup = () => controller.abort();
+    })()`);
 
     const listed = await ServerBrowserWebMcp.listTools(page, cdp);
     expect(listed.available).toBe(true);
@@ -1033,7 +1023,7 @@ describe("diff-only text snapshots, filtering, and WebMCP", () => {
     expect(ServerBrowserPage.treeChanges(bigA, bigB)).toBeUndefined();
 
     // AbortSignal unregisters the imperative tool cleanly
-    await page.evaluate(() => (window as unknown as { __abortLookup: () => void }).__abortLookup());
+    await page.evaluate("window.__abortLookup()");
     const afterAbort = await ServerBrowserWebMcp.listTools(page, cdp);
     expect(afterAbort.tools.map((t) => t.name)).toEqual(["huge_payload", "create_ticket"]);
   });
