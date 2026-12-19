@@ -1,10 +1,16 @@
+import { parseScopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ReadAloudSource } from "@t3tools/client-runtime/read-aloud";
 import {
   clampReadAloudSpeed,
+  EnvironmentId,
   READ_ALOUD_LABELS,
   READ_ALOUD_MAX_SPEED,
   READ_ALOUD_MIN_SPEED,
   READ_ALOUD_SPEED_STEP,
+  type ScopedThreadRef,
+  ThreadId,
 } from "@t3tools/contracts";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import {
   ArrowDownIcon,
@@ -12,6 +18,7 @@ import {
   CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  CornerUpLeftIcon,
   Loader2Icon,
   MinusIcon,
   MousePointerClickIcon,
@@ -31,19 +38,25 @@ import {
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
-import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
+import { useClientSettings, updateClientSettings } from "../../hooks/useSettings";
+import { useQuietThreadShell } from "../../state/entities";
 import { readAloudController } from "../../speech/readAloud";
 import {
+  isReadAloudBarPresented,
   readAloudAway,
   readAloudPickMode,
+  registerPresentedReadAloudBar,
+  requestReturnToReadAloud,
   returnToReadAloud,
   setReadAloudPickMode,
   stepReadAloudBlock,
   subscribeReadAloudAway,
+  subscribeReadAloudBarPresented,
   subscribeReadAloudPickMode,
   toggleReadAloudPickMode,
 } from "../../speech/readAloudHighlight";
 import { useReadAloudVoices, voiceAvatarPresentation } from "../../speech/useReadAloudVoices";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -56,14 +69,50 @@ const WORDS_PER_MINUTE_AT_1X = 180;
 const RAIL_TOP_DEFAULT = 84;
 const RAIL_TOP_MIN = 52;
 const RAIL_TOP_MAX = 420;
+const READ_ALOUD_PREVIEW_ID = "read-aloud-preview";
+
+/**
+ * Minimum right-edge gutter (px) required so the 46px vertical rail + 12px right inset
+ * never overlaps chat text, keeping at least 18px of clear breathing room.
+ */
+export const READ_ALOUD_RAIL_MIN_GUTTER_PX = 76;
+
+export function hasReadAloudRightRailClearance(rightGutterPx: number): boolean {
+  return Number.isFinite(rightGutterPx) && rightGutterPx >= READ_ALOUD_RAIL_MIN_GUTTER_PX;
+}
+
+export function resolvePlayingThreadRef(
+  source: ReadAloudSource | undefined,
+): ScopedThreadRef | null {
+  if (source?.environmentId && source.threadId) {
+    return scopeThreadRef(EnvironmentId.make(source.environmentId), ThreadId.make(source.threadId));
+  }
+  if (source?.routeThreadKey) {
+    return parseScopedThreadKey(source.routeThreadKey);
+  }
+  return null;
+}
 
 export interface ReadAloudBarProps {
   readonly routeThreadKey?: string;
-  readonly latestReadable?: { readonly id: string; readonly text: string } | null;
+  readonly latestReadable?: {
+    readonly id: string;
+    readonly text: string;
+    readonly source?: ReadAloudSource;
+  } | null;
+  /** True when the timeline has enough empty right gutter for the floating vertical rail. */
+  readonly hasRightRailGutter?: boolean;
+  /** Navigates back to the thread whose message is currently playing aloud. */
+  readonly onJumpToThread?: (threadRef: ScopedThreadRef) => void;
 }
 
-/** Floating Speechify-style read-aloud player detached from the composer. */
-export function ReadAloudBar({ latestReadable = null }: ReadAloudBarProps) {
+/** Adaptive Speechify-style read-aloud player that floats in wide gutters or docks cleanly above chat text. */
+export function ReadAloudBar({
+  routeThreadKey,
+  latestReadable = null,
+  hasRightRailGutter = false,
+  onJumpToThread,
+}: ReadAloudBarProps) {
   const gt = useGT();
   const ownerWindow = useOwnerWindow();
   const speedFormat = new Intl.NumberFormat(useFormattingLocale(), {
@@ -76,14 +125,32 @@ export function ReadAloudBar({ latestReadable = null }: ReadAloudBarProps) {
   const away = useSyncExternalStore(subscribeReadAloudAway, readAloudAway);
   const pickMode = useSyncExternalStore(subscribeReadAloudPickMode, readAloudPickMode);
   const settings = useClientSettings((value) => value.readAloud);
+  const isPreview = state.id === READ_ALOUD_PREVIEW_ID;
   const reading =
-    state.status === "loading" || state.status === "playing" || state.status === "paused";
+    !isPreview &&
+    (state.status === "loading" || state.status === "playing" || state.status === "paused");
   const active = reading || pickMode;
+  const playingThreadRef = reading ? resolvePlayingThreadRef(state.source) : null;
+  const playingThreadShell = useQuietThreadShell(playingThreadRef);
+  const playingRouteThreadKey =
+    state.source?.routeThreadKey ??
+    (playingThreadRef ? `${playingThreadRef.environmentId}:${playingThreadRef.threadId}` : null);
+  const isPlayingOtherThread =
+    reading &&
+    Boolean(routeThreadKey) &&
+    (playingRouteThreadKey !== null
+      ? playingRouteThreadKey !== routeThreadKey
+      : Boolean(state.id && !state.id.startsWith(`${routeThreadKey}:`)));
+  const playingThreadTitle =
+    playingThreadShell?.title?.trim() || state.source?.threadTitle?.trim() || gt`Another chat`;
   const [level, setLevel] = useState(0);
   const [railTop, setRailTop] = useState(RAIL_TOP_DEFAULT);
   const [voicePopoverOpen, setVoicePopoverOpen] = useState(false);
   const [speedPopoverOpen, setSpeedPopoverOpen] = useState(false);
   const dragRef = useRef<{ readonly startY: number; readonly startTop: number } | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tells GlobalReadAloudBar an in-timeline player is already mounted.
+  useEffect(() => registerPresentedReadAloudBar(), []);
 
   const {
     voices,
@@ -167,10 +234,16 @@ export function ReadAloudBar({ latestReadable = null }: ReadAloudBarProps) {
       return;
     }
     if (!latestReadable) return;
-    const { id, text } = latestReadable;
+    const { id, text, source } = latestReadable;
     void readAloudController
-      .start(id, text, settings)
+      .start(id, text, settings, undefined, false, undefined, source)
       .then(() => toastReadAloudError(id, gt`Could not read aloud`));
+  };
+
+  const handleJumpToPlayingThread = () => {
+    if (!playingThreadRef || !onJumpToThread) return;
+    requestReturnToReadAloud(state.id);
+    onJumpToThread(playingThreadRef);
   };
 
   const handleStepBlock = (direction: -1 | 1) => {
@@ -210,9 +283,9 @@ export function ReadAloudBar({ latestReadable = null }: ReadAloudBarProps) {
     }
   };
 
-  // Idle state: quiet right-edge trigger shown only on hover (or keyboard focus).
+  // Idle state: quiet right-edge trigger shown only when the right gutter has room.
   if (!active) {
-    if (!latestReadable) return null;
+    if (!latestReadable || !hasRightRailGutter) return null;
     return (
       <div
         className="group/read-aloud-edge pointer-events-auto absolute top-24 right-0 z-40 hidden h-36 w-12 items-center justify-end pr-2.5 sm:flex"
@@ -247,35 +320,237 @@ export function ReadAloudBar({ latestReadable = null }: ReadAloudBarProps) {
   const speedLabel = gt`Read-aloud speed: ${{ speed: formattedSpeed }}`;
   const stopLabel = reading ? gt`Stop reading` : gt`Close read aloud`;
 
+  // Dock into a non-overlapping in-flow top bar whenever horizontal space is tight
+  // or playback belongs to another chat so chat text is never occluded.
+  const useDockedBar = !hasRightRailGutter || isPlayingOtherThread;
+
+  if (useDockedBar) {
+    return (
+      <div className="shrink-0 px-3 pt-2 pb-1" data-testid="read-aloud-docked-container">
+        <div
+          role="toolbar"
+          aria-label={gt`Read aloud`}
+          className="mx-auto flex w-full max-w-(--chat-content-max-width) items-center justify-between gap-2 rounded-full border border-border bg-popover/95 px-2 py-1 text-popover-foreground shadow-sm backdrop-blur-md"
+          data-testid="read-aloud-docked-bar"
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              aria-label={primaryLabel}
+              disabled={!reading && !latestReadable}
+              onClick={handlePrimaryPlayPause}
+              className="flex size-7.5 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              {loading ? (
+                <Loader2Icon className="size-3.5 motion-safe:animate-spin" aria-hidden />
+              ) : reading && !paused ? (
+                <PauseIcon className="size-3 fill-current" aria-hidden />
+              ) : (
+                <PlayIcon className="size-3 translate-x-px fill-current" aria-hidden />
+              )}
+            </button>
+
+            <ReadAloudMicroMeter
+              level={reading && !paused ? level : 0}
+              active={reading && !paused}
+            />
+
+            <Popover
+              open={voicePopoverOpen}
+              onOpenChange={(open) => {
+                setVoicePopoverOpen(open);
+                if (open) setSpeedPopoverOpen(false);
+              }}
+            >
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={voiceLabel}
+                    data-testid="read-aloud-voice-trigger"
+                    className={cn(
+                      "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full border border-border/80 text-3xs font-semibold",
+                      avatar.tone,
+                    )}
+                  >
+                    {avatar.initials}
+                  </button>
+                }
+              />
+              <PopoverPopup side="bottom" align="start" sideOffset={8} padding="compact" width="sm">
+                <VoiceChangerContent
+                  providerLabel={providerLabel}
+                  selectedVoice={settings.voice}
+                  voices={voices}
+                  loading={loadingVoices}
+                  onSelect={applyVoice}
+                />
+              </PopoverPopup>
+            </Popover>
+
+            {isPlayingOtherThread ? (
+              <button
+                type="button"
+                data-testid="read-aloud-jump-thread"
+                disabled={!playingThreadRef || !onJumpToThread}
+                onClick={handleJumpToPlayingThread}
+                aria-label={gt`Jump to playing chat: ${{ chat: playingThreadTitle }}`}
+                className="inline-flex h-7 min-w-0 max-w-56 cursor-pointer items-center gap-1.5 rounded-full border border-primary/25 bg-primary/8 px-2.5 text-xs font-medium text-primary transition-colors hover:bg-primary/14 disabled:cursor-default disabled:opacity-75 focus-visible:outline-2 focus-visible:outline-ring sm:max-w-72"
+              >
+                <CornerUpLeftIcon className="size-3 shrink-0" aria-hidden />
+                <span className="truncate">{playingThreadTitle}</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  aria-label={
+                    pickMode ? gt`Exit click-to-read mode` : gt`Click any paragraph to read`
+                  }
+                  aria-pressed={pickMode}
+                  onClick={toggleReadAloudPickMode}
+                  className={cn(
+                    "flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                    pickMode
+                      ? "bg-primary/15 text-primary"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                  )}
+                >
+                  <MousePointerClickIcon className="size-3.5" aria-hidden />
+                </button>
+
+                {reading ? (
+                  <>
+                    <button
+                      type="button"
+                      aria-label={gt`Previous paragraph`}
+                      onClick={() => handleStepBlock(-1)}
+                      className="flex size-6.5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <ChevronUpIcon className="size-3.5" aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={gt`Next paragraph`}
+                      onClick={() => handleStepBlock(1)}
+                      className="flex size-6.5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <ChevronDownIcon className="size-3.5" aria-hidden />
+                    </button>
+                  </>
+                ) : null}
+
+                {pickMode ? (
+                  <span className="hidden truncate text-xs text-muted-foreground sm:inline">
+                    <T>Click any paragraph to listen from there.</T>
+                  </span>
+                ) : null}
+              </>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {!isPlayingOtherThread && away ? (
+              <button
+                type="button"
+                aria-label={gt`Jump to current`}
+                onClick={returnToReadAloud}
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-full bg-primary/12 px-2 text-xs font-medium text-primary hover:bg-primary/18 focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                {away === "above" ? (
+                  <ArrowUpIcon className="size-3" aria-hidden />
+                ) : (
+                  <ArrowDownIcon className="size-3" aria-hidden />
+                )}
+                <span className="hidden sm:inline">
+                  <T>Jump to current</T>
+                </span>
+              </button>
+            ) : null}
+
+            <Popover
+              open={speedPopoverOpen}
+              onOpenChange={(open) => {
+                setSpeedPopoverOpen(open);
+                if (open) setVoicePopoverOpen(false);
+              }}
+            >
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    aria-label={speedLabel}
+                    data-testid="read-aloud-speed-trigger"
+                    className={cn(
+                      "flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs font-semibold tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-ring",
+                      speedPopoverOpen
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border bg-muted text-foreground hover:border-primary/40",
+                    )}
+                  >
+                    {formattedSpeed}
+                  </button>
+                }
+              />
+              <PopoverPopup side="bottom" align="end" sideOffset={8} padding="compact" width="sm">
+                <SpeedPopoverContent
+                  speed={speed}
+                  formattedSpeed={formattedSpeed}
+                  speedFormat={speedFormat}
+                  onChange={applySpeed}
+                />
+              </PopoverPopup>
+            </Popover>
+
+            <button
+              type="button"
+              aria-label={stopLabel}
+              onClick={handleStopAndCollapse}
+              className="flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              {reading ? (
+                <SquareIcon className="size-3 fill-current" aria-hidden />
+              ) : (
+                <XIcon className="size-3.5" aria-hidden />
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <>
-      {/* Subtle top notice while click-to-read block selection mode is armed */}
+      {/* In-flow top notice while click-to-read block selection mode is armed */}
       {pickMode ? (
-        <div
-          role="status"
-          data-testid="read-aloud-pick-banner"
-          className="pointer-events-auto absolute inset-x-3 top-2 z-40 mx-auto hidden max-w-md items-center justify-between gap-2 rounded-full border border-primary/25 bg-popover/95 py-1 pr-1.5 pl-3 text-xs text-popover-foreground shadow-md backdrop-blur-md sm:flex"
-        >
-          <span className="truncate">
-            <span className="font-medium text-primary">
-              <T>Click-to-read.</T>
-            </span>{" "}
-            <T>Click any paragraph to listen from there.</T>
-          </span>
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            onClick={() => setReadAloudPickMode(false)}
+        <div className="shrink-0 px-3 pt-2 pb-1">
+          <div
+            role="status"
+            data-testid="read-aloud-pick-banner"
+            className="mx-auto flex max-w-md items-center justify-between gap-2 rounded-full border border-primary/25 bg-popover/95 py-1 pr-1.5 pl-3 text-xs text-popover-foreground shadow-sm backdrop-blur-md"
           >
-            <T>Done</T>
-          </Button>
+            <span className="truncate">
+              <span className="font-medium text-primary">
+                <T>Click-to-read.</T>
+              </span>{" "}
+              <T>Click any paragraph to listen from there.</T>
+            </span>
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={() => setReadAloudPickMode(false)}
+            >
+              <T>Done</T>
+            </Button>
+          </div>
         </div>
       ) : null}
 
-      {/* Desktop: floating draggable right-edge Speechify rail */}
+      {/* Wide desktop: floating draggable right-edge Speechify rail inside verified right gutter */}
       <div
-        className="pointer-events-none absolute right-3 z-40 hidden flex-col items-end gap-2 sm:flex"
+        className="pointer-events-none absolute right-3 z-40 flex flex-col items-end gap-2"
         style={{ top: railTop }}
         data-testid="read-aloud-floating-rail"
       >
@@ -465,145 +740,158 @@ export function ReadAloudBar({ latestReadable = null }: ReadAloudBarProps) {
           </div>
         </div>
       </div>
+    </>
+  );
+}
 
-      {/* Mobile / narrow viewport: compact floating top capsule */}
+/**
+ * Keeps Read Aloud controls reachable when the user navigates to a non-thread view
+ * (such as Settings or Home) where no timeline ReadAloudBar is mounted.
+ */
+export function GlobalReadAloudBar({ hidden = false }: { readonly hidden?: boolean }) {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const speedFormat = new Intl.NumberFormat(useFormattingLocale(), {
+    maximumFractionDigits: 2,
+  });
+  const state = useSyncExternalStore(
+    readAloudController.subscribe,
+    readAloudController.getSnapshot,
+  );
+  const presented = useSyncExternalStore(subscribeReadAloudBarPresented, isReadAloudBarPresented);
+  const settings = useClientSettings((value) => value.readAloud);
+  const isPreview = state.id === READ_ALOUD_PREVIEW_ID;
+  const reading =
+    !isPreview &&
+    (state.status === "loading" || state.status === "playing" || state.status === "paused");
+  const playingThreadRef = reading ? resolvePlayingThreadRef(state.source) : null;
+  const playingThreadShell = useQuietThreadShell(playingThreadRef);
+  const [level, setLevel] = useState(0);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follows the playing audio's loudness while no timeline bar is mounted.
+  useEffect(
+    () =>
+      reading && !presented && !hidden ? readAloudController.subscribeLevel(setLevel) : undefined,
+    [reading, presented, hidden],
+  );
+
+  if (hidden || presented || !reading || settings.provider === "off") return null;
+
+  const paused = state.status === "paused";
+  const loading = state.status === "loading";
+  const speed = clampReadAloudSpeed(settings.speed);
+  const formattedSpeed = `${speedFormat.format(speed)}×`;
+  const playingThreadTitle =
+    playingThreadShell?.title?.trim() || state.source?.threadTitle?.trim() || gt`Another chat`;
+  const primaryLabel = loading
+    ? gt`Preparing to read`
+    : paused
+      ? gt`Resume reading`
+      : gt`Pause reading`;
+
+  const applySpeed = (nextRaw: number) => {
+    const nextSpeed = clampReadAloudSpeed(nextRaw);
+    if (nextSpeed === settings.speed) return;
+    void updateClientSettings({ readAloud: { ...settings, speed: nextSpeed } });
+    const pending = readAloudController.setSpeed(nextSpeed);
+    if (pending && state.id) {
+      const id = state.id;
+      void pending.then(() => toastReadAloudError(id, gt`Could not read aloud`));
+    }
+  };
+
+  const handlePlayPause = () => {
+    if (loading) return;
+    if (paused) {
+      const id = state.id;
+      void readAloudController.resume().then(() => {
+        if (id) toastReadAloudError(id, gt`Could not read aloud`);
+      });
+      return;
+    }
+    readAloudController.pause();
+  };
+
+  const handleJumpBack = () => {
+    if (!playingThreadRef) return;
+    requestReturnToReadAloud(state.id);
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(playingThreadRef),
+    });
+  };
+
+  return (
+    <div
+      className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4"
+      data-testid="read-aloud-global-bar"
+    >
       <div
         role="toolbar"
         aria-label={gt`Read aloud`}
-        className="pointer-events-auto absolute inset-x-3 top-2 z-40 flex items-center justify-between gap-1 rounded-full border border-border bg-popover/95 px-2 py-1 text-popover-foreground shadow-lg backdrop-blur-md sm:hidden"
-        data-testid="read-aloud-mobile-bar"
+        className="pointer-events-auto flex max-w-full items-center gap-1.5 rounded-full border border-border bg-popover/95 px-2 py-1 text-popover-foreground shadow-lg backdrop-blur-md [-webkit-app-region:no-drag]"
       >
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            aria-label={primaryLabel}
-            disabled={!reading && !latestReadable}
-            onClick={handlePrimaryPlayPause}
-            className="flex size-7.5 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground disabled:opacity-40"
-          >
-            {loading ? (
-              <Loader2Icon className="size-3.5 motion-safe:animate-spin" aria-hidden />
-            ) : reading && !paused ? (
-              <PauseIcon className="size-3 fill-current" aria-hidden />
-            ) : (
-              <PlayIcon className="size-3 translate-x-px fill-current" aria-hidden />
-            )}
-          </button>
+        <button
+          type="button"
+          aria-label={primaryLabel}
+          onClick={handlePlayPause}
+          className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {loading ? (
+            <Loader2Icon className="size-3.5 motion-safe:animate-spin" aria-hidden />
+          ) : paused ? (
+            <PlayIcon className="size-3 translate-x-px fill-current" aria-hidden />
+          ) : (
+            <PauseIcon className="size-3 fill-current" aria-hidden />
+          )}
+        </button>
 
-          <Popover>
-            <PopoverTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label={voiceLabel}
-                  className={cn(
-                    "flex size-7 cursor-pointer items-center justify-center rounded-full border border-border/80 text-3xs font-semibold",
-                    avatar.tone,
-                  )}
-                >
-                  {avatar.initials}
-                </button>
-              }
-            />
-            <PopoverPopup side="bottom" align="start" sideOffset={8} padding="compact" width="sm">
-              <VoiceChangerContent
-                providerLabel={providerLabel}
-                selectedVoice={settings.voice}
-                voices={voices}
-                loading={loadingVoices}
-                onSelect={applyVoice}
-              />
-            </PopoverPopup>
-          </Popover>
+        <ReadAloudMicroMeter level={!paused ? level : 0} active={!paused} />
 
-          <button
-            type="button"
-            aria-label={pickMode ? gt`Exit click-to-read mode` : gt`Click any paragraph to read`}
-            aria-pressed={pickMode}
-            onClick={toggleReadAloudPickMode}
-            className={cn(
-              "flex size-7 cursor-pointer items-center justify-center rounded-full transition-colors",
-              pickMode ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-accent",
-            )}
-          >
-            <MousePointerClickIcon className="size-3.5" aria-hidden />
-          </button>
+        <button
+          type="button"
+          data-testid="read-aloud-jump-thread"
+          disabled={!playingThreadRef}
+          onClick={handleJumpBack}
+          aria-label={gt`Jump to playing chat: ${{ chat: playingThreadTitle }}`}
+          className="inline-flex h-7 min-w-0 max-w-56 cursor-pointer items-center gap-1.5 rounded-full border border-primary/25 bg-primary/8 px-2.5 text-xs font-medium text-primary transition-colors hover:bg-primary/14 disabled:cursor-default disabled:opacity-75 focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <CornerUpLeftIcon className="size-3 shrink-0" aria-hidden />
+          <span className="truncate">{playingThreadTitle}</span>
+        </button>
 
-          {reading ? (
-            <>
+        <Popover>
+          <PopoverTrigger
+            render={
               <button
                 type="button"
-                aria-label={gt`Previous paragraph`}
-                onClick={() => handleStepBlock(-1)}
-                className="flex size-6.5 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent"
+                aria-label={gt`Read-aloud speed: ${{ speed: formattedSpeed }}`}
+                className="flex h-7 cursor-pointer items-center rounded-full border border-border bg-muted px-2.5 text-xs font-semibold tabular-nums text-foreground hover:border-primary/40 focus-visible:outline-2 focus-visible:outline-ring"
               >
-                <ChevronUpIcon className="size-3.5" aria-hidden />
+                {formattedSpeed}
               </button>
-              <button
-                type="button"
-                aria-label={gt`Next paragraph`}
-                onClick={() => handleStepBlock(1)}
-                className="flex size-6.5 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent"
-              >
-                <ChevronDownIcon className="size-3.5" aria-hidden />
-              </button>
-            </>
-          ) : null}
-        </div>
-
-        <div className="flex items-center gap-1">
-          {away ? (
-            <button
-              type="button"
-              aria-label={gt`Jump to current`}
-              onClick={returnToReadAloud}
-              className="flex size-7 cursor-pointer items-center justify-center rounded-full bg-primary/12 text-primary"
-            >
-              {away === "above" ? (
-                <ArrowUpIcon className="size-3.5" aria-hidden />
-              ) : (
-                <ArrowDownIcon className="size-3.5" aria-hidden />
-              )}
-            </button>
-          ) : null}
-
-          <Popover>
-            <PopoverTrigger
-              render={
-                <button
-                  type="button"
-                  aria-label={speedLabel}
-                  className="flex h-7 cursor-pointer items-center rounded-full border border-border bg-muted px-2.5 text-xs font-semibold tabular-nums text-foreground"
-                >
-                  {formattedSpeed}
-                </button>
-              }
+            }
+          />
+          <PopoverPopup side="bottom" align="end" sideOffset={8} padding="compact" width="sm">
+            <SpeedPopoverContent
+              speed={speed}
+              formattedSpeed={formattedSpeed}
+              speedFormat={speedFormat}
+              onChange={applySpeed}
             />
-            <PopoverPopup side="bottom" align="end" sideOffset={8} padding="compact" width="sm">
-              <SpeedPopoverContent
-                speed={speed}
-                formattedSpeed={formattedSpeed}
-                speedFormat={speedFormat}
-                onChange={applySpeed}
-              />
-            </PopoverPopup>
-          </Popover>
+          </PopoverPopup>
+        </Popover>
 
-          <button
-            type="button"
-            aria-label={stopLabel}
-            onClick={handleStopAndCollapse}
-            className="flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent"
-          >
-            {reading ? (
-              <SquareIcon className="size-3 fill-current" aria-hidden />
-            ) : (
-              <XIcon className="size-3.5" aria-hidden />
-            )}
-          </button>
-        </div>
+        <button
+          type="button"
+          aria-label={gt`Stop reading`}
+          onClick={readAloudController.stop}
+          className="flex size-7 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <SquareIcon className="size-3 fill-current" aria-hidden />
+        </button>
       </div>
-    </>
+    </div>
   );
 }
 

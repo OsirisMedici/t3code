@@ -1,4 +1,11 @@
-import { READ_ALOUD_SPEEDS, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { parseScopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { ReadAloudSource } from "@t3tools/client-runtime/read-aloud";
+import {
+  EnvironmentId,
+  READ_ALOUD_SPEEDS,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { memo, useEffect, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
@@ -19,8 +26,10 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useThreadShell } from "../../state/entities";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useOpenThreadLink } from "../threads/useOpenThreadLink";
 import { alertReadAloudError } from "./ReadAloudButton";
 import { useReadAloudSettings } from "./useReadAloudSettings";
 import { readAloudController } from "./playback";
@@ -34,10 +43,21 @@ const WAVEFORM_TIMING = { duration: 100, easing: Easing.out(Easing.quad) };
 const WAVEFORM_BAR_IDS = Array.from({ length: WAVEFORM_BAR_COUNT }, (_, index) => String(index));
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(WAVEFORM_BAR_COUNT).fill(0);
 const BAR_SHAPE = { borderRadius: 22, borderCurve: "circular", overflow: "hidden" } as const;
+const READ_ALOUD_PREVIEW_ID = "read-aloud-preview";
+
+function resolvePlayingThreadRef(source: ReadAloudSource | undefined): ScopedThreadRef | null {
+  if (source?.environmentId && source.threadId) {
+    return scopeThreadRef(EnvironmentId.make(source.environmentId), ThreadId.make(source.threadId));
+  }
+  if (source?.routeThreadKey) {
+    return parseScopedThreadKey(source.routeThreadKey);
+  }
+  return null;
+}
 
 /**
- * Controls for the reply read aloud in this thread, above its composer while it is read: its
- * loudness, speed, pause and stop, and a way back to the word read once it is scrolled away.
+ * Controls for the active read-aloud reply, above the composer while it is read (including
+ * after switching to another thread, with a one-tap jump back to the playing chat).
  */
 export function ReadAloudBar(props: {
   readonly environmentId: EnvironmentId;
@@ -49,7 +69,8 @@ export function ReadAloudBar(props: {
   );
   const id = state.id;
   if (
-    !id?.startsWith(`${props.environmentId}:${props.threadId}:`) ||
+    !id ||
+    id === READ_ALOUD_PREVIEW_ID ||
     (state.status !== "loading" && state.status !== "playing" && state.status !== "paused")
   )
     return null;
@@ -59,7 +80,13 @@ export function ReadAloudBar(props: {
       entering={FadeInDown.duration(180)}
       exiting={FadeOut.duration(120)}
     >
-      <ReadAloudBarControls id={id} status={state.status} />
+      <ReadAloudBarControls
+        id={id}
+        status={state.status}
+        source={state.source}
+        currentEnvironmentId={props.environmentId}
+        currentThreadId={props.threadId}
+      />
     </Animated.View>
   );
 }
@@ -67,12 +94,26 @@ export function ReadAloudBar(props: {
 function ReadAloudBarControls(props: {
   readonly id: string;
   readonly status: "loading" | "playing" | "paused";
+  readonly source: ReadAloudSource | undefined;
+  readonly currentEnvironmentId: EnvironmentId;
+  readonly currentThreadId: ThreadId;
 }) {
-  const { id, status } = props;
+  const { id, status, source, currentEnvironmentId, currentThreadId } = props;
   const gt = useGT();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useReadAloudSettings();
   const away = useSyncExternalStore(subscribeReadAloudAway, getReadAloudAway);
+  const openThreadLink = useOpenThreadLink(currentEnvironmentId);
+  const playingThreadRef = resolvePlayingThreadRef(source);
+  const playingThreadShell = useThreadShell(playingThreadRef);
+  const currentThreadKey = `${currentEnvironmentId}:${currentThreadId}`;
+  const isOtherThread =
+    playingThreadRef !== null
+      ? playingThreadRef.environmentId !== currentEnvironmentId ||
+        playingThreadRef.threadId !== currentThreadId
+      : !id.startsWith(`${currentThreadKey}:`);
+  const playingThreadTitle =
+    playingThreadShell?.title?.trim() || source?.threadTitle?.trim() || gt`Another chat`;
   const levels = useSharedValue(SILENT_LEVELS);
   const silent = useSharedValue(SILENT_LEVELS);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds the playback's loudness to the waveform's shared value, which moves the bars without re-rendering
@@ -119,9 +160,32 @@ function ReadAloudBarControls(props: {
             }}
           />
         )}
-        {/* What it is doing; the way back to the word read takes its place once scrolled away. */}
+        {/* What it is doing; shows playing chat link when on another thread, or Jump to current when scrolled away. */}
         <View className="min-w-0 flex-1 flex-row items-center">
-          {away?.id === id ? (
+          {isOtherThread ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Jump to playing chat: ${{ chat: playingThreadTitle }}`}
+              disabled={playingThreadRef === null}
+              className="h-11 min-w-0 shrink flex-row items-center gap-1.5 active:opacity-70"
+              onPress={() => {
+                if (playingThreadRef) openThreadLink(playingThreadRef, playingThreadTitle);
+              }}
+            >
+              <SymbolView
+                name="arrow.uturn.backward"
+                size={12}
+                tintColorClassName="accent-icon"
+                type="monochrome"
+              />
+              <Text
+                className="min-w-0 shrink font-t3-medium text-sm text-foreground"
+                numberOfLines={1}
+              >
+                {playingThreadTitle}
+              </Text>
+            </Pressable>
+          ) : away?.id === id ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt`Jump to current`}

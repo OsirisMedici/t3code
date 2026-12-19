@@ -1,3 +1,4 @@
+import { type ReadAloudSource } from "@t3tools/client-runtime/read-aloud";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import { readAloudController } from "../../speech/readAloud";
 import {
@@ -41,6 +42,23 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+function buildReadAloudSource(
+  ctx: Pick<
+    import("./timelineRowContext").TimelineRowSharedState,
+    "routeThreadKey" | "threadRef" | "threadTitle"
+  >,
+  messageId: string,
+): ReadAloudSource {
+  return {
+    routeThreadKey: ctx.routeThreadKey,
+    ...(ctx.threadRef
+      ? { environmentId: ctx.threadRef.environmentId, threadId: ctx.threadRef.threadId }
+      : {}),
+    ...(ctx.threadTitle ? { threadTitle: ctx.threadTitle } : {}),
+    messageId,
+  };
+}
+
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -57,6 +75,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const emptyResponse = !row.message.streaming && text.trim().length === 0;
+  const readAloudSource = buildReadAloudSource(ctx, row.message.id);
   const canReadAloud =
     readAloudSettings.provider !== "off" && !row.message.streaming && text.trim().length > 0;
   const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
@@ -105,7 +124,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       readAloudController.pause();
       return;
     }
-    const pending = readAloudFromBlock(readAloudId, text, readAloudSettings, hoveredBlock.element);
+    const pending = readAloudFromBlock(
+      readAloudId,
+      text,
+      readAloudSettings,
+      hoveredBlock.element,
+      readAloudSource,
+    );
     if (pending)
       void pending.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
   };
@@ -144,6 +169,16 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           </button>
         ) : null}
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        {canReadAloud && !row.assistantCopyStreaming ? (
+          <div className="mb-1 flex items-center gap-1.5">
+            <ReadAloudButton
+              id={readAloudId}
+              text={text}
+              source={readAloudSource}
+              placement="opening"
+            />
+          </div>
+        ) : null}
         <div
           data-thread-find-text="true"
           data-read-aloud-message={canReadAloud ? "true" : undefined}
@@ -167,7 +202,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 ? readableBlockFromTarget(container, event.target, readAloudSettings.skipCodeBlocks)
                 : null;
               if (block) {
-                const pending = readAloudFromBlock(readAloudId, text, readAloudSettings, block);
+                const pending = readAloudFromBlock(
+                  readAloudId,
+                  text,
+                  readAloudSettings,
+                  block,
+                  readAloudSource,
+                );
                 if (pending)
                   void pending.then(() =>
                     toastReadAloudError(readAloudId, gt`Could not read aloud`),
@@ -248,7 +289,12 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           !row.assistantCopyStreaming &&
           text.trim() ? (
           <div className="mt-1.5 flex items-center gap-2 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100">
-            <ReadAloudButton id={readAloudId} text={text} />
+            <ReadAloudButton
+              id={readAloudId}
+              text={text}
+              source={readAloudSource}
+              placement="footer"
+            />
           </div>
         ) : null}
       </div>
@@ -285,10 +331,21 @@ export function SentMessageTimelineRow({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const readAloudId = `${ctx.routeThreadKey}:${row.id}`;
+  const readAloudSource = buildReadAloudSource(ctx, row.id);
 
   return (
     <div className="min-w-0 px-1 py-0.5">
       <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+      {row.text.trim() ? (
+        <div className="mb-1 flex items-center gap-1.5">
+          <ReadAloudButton
+            id={readAloudId}
+            text={row.text}
+            source={readAloudSource}
+            placement="opening"
+          />
+        </div>
+      ) : null}
       {/* Sent messages have no message id; citations name their turn item instead. */}
       <div
         data-thread-find-text="true"
@@ -324,7 +381,12 @@ export function SentMessageTimelineRow({
       </div>
       {row.text.trim() ? (
         <div className="mt-1.5 flex items-center gap-2 text-xs tabular-nums">
-          <ReadAloudButton id={readAloudId} text={row.text} />
+          <ReadAloudButton
+            id={readAloudId}
+            text={row.text}
+            source={readAloudSource}
+            placement="footer"
+          />
         </div>
       ) : null}
     </div>
@@ -443,7 +505,12 @@ function AssistantMessageMeta({
         <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
       ) : null}
       {!copyStreaming && message.text?.trim() && (
-        <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
+        <ReadAloudButton
+          id={`${ctx.routeThreadKey}:${message.id}`}
+          text={message.text}
+          source={buildReadAloudSource(ctx, message.id)}
+          placement="footer"
+        />
       )}
       {!message.streaming && (
         <SharedTooltipTrigger
@@ -553,6 +620,7 @@ export function ProposedPlanTimelineRow({
         workspaceRoot={ctx.workspaceRoot}
         findActive={ctx.findActive}
         readAloudId={`${ctx.routeThreadKey}:${row.id}`}
+        readAloudSource={buildReadAloudSource(ctx, row.id)}
         citationSource={{
           messageId: MessageId.make(row.id),
           ...(ctx.threadRef ? { threadRef: ctx.threadRef } : {}),
