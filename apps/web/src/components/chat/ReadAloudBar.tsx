@@ -746,10 +746,11 @@ export function ReadAloudBar({
 
 /**
  * Keeps Read Aloud controls reachable when the user navigates to a non-thread view
- * (such as Settings or Home) where no timeline ReadAloudBar is mounted.
+ * (such as Settings, Usage, or Home) where no interactive timeline ReadAloudBar is visible.
  */
-export function GlobalReadAloudBar({ hidden = false }: { readonly hidden?: boolean }) {
+export function GlobalReadAloudBar({ forceVisible = false }: { readonly forceVisible?: boolean }) {
   const gt = useGT();
+  const ownerWindow = useOwnerWindow();
   const navigate = useNavigate();
   const speedFormat = new Intl.NumberFormat(useFormattingLocale(), {
     maximumFractionDigits: 2,
@@ -764,18 +765,24 @@ export function GlobalReadAloudBar({ hidden = false }: { readonly hidden?: boole
   const reading =
     !isPreview &&
     (state.status === "loading" || state.status === "playing" || state.status === "paused");
-  const playingThreadRef = reading ? resolvePlayingThreadRef(state.source) : null;
+  const visible = reading && settings.provider !== "off" && (forceVisible || !presented);
+  const playingThreadRef = visible ? resolvePlayingThreadRef(state.source) : null;
   const playingThreadShell = useQuietThreadShell(playingThreadRef);
   const [level, setLevel] = useState(0);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follows the playing audio's loudness while no timeline bar is mounted.
-  useEffect(
-    () =>
-      reading && !presented && !hidden ? readAloudController.subscribeLevel(setLevel) : undefined,
-    [reading, presented, hidden],
-  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follows the playing audio's loudness while GlobalReadAloudBar is visible.
+  useEffect(() => (visible ? readAloudController.subscribeLevel(setLevel) : undefined), [visible]);
 
-  if (hidden || presented || !reading || settings.provider === "off") return null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Holds a document listener that pauses reading when a page video or audio starts.
+  useEffect(() => {
+    if (!visible) return;
+    const doc = ownerWindow.document;
+    const pauseForMedia = () => readAloudController.pause();
+    doc.addEventListener("play", pauseForMedia, true);
+    return () => doc.removeEventListener("play", pauseForMedia, true);
+  }, [ownerWindow, visible]);
+
+  if (!visible) return null;
 
   const paused = state.status === "paused";
   const loading = state.status === "loading";
@@ -823,7 +830,7 @@ export function GlobalReadAloudBar({ hidden = false }: { readonly hidden?: boole
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 top-3 z-100 flex justify-center px-4"
+      className="pointer-events-none fixed inset-x-0 bottom-4 z-100 flex justify-center px-4"
       data-testid="read-aloud-global-bar"
     >
       <div

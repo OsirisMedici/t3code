@@ -27,7 +27,7 @@ function ChatRouteLayout() {
       )}
       {modalOpen ? <Outlet /> : null}
       <GlobalVoiceInputIndicator hidden={modalOpen} />
-      <GlobalReadAloudBar hidden={modalOpen} />
+      <GlobalReadAloudBar forceVisible={modalOpen} />
     </>
   );
 }

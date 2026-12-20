@@ -214,7 +214,10 @@ export function readAloudHighlightRoot(id: string) {
     roots.set(id, element);
     paint();
     return () => {
-      if (roots.get(id) === element) roots.delete(id);
+      if (roots.get(id) === element) {
+        roots.delete(id);
+        if (scroller && !scroller.isConnected) watchScroller(null);
+      }
     };
   };
 }
@@ -252,10 +255,9 @@ function formulaAt(root: HTMLElement, start: number, end: number) {
 /** The hover underline shows as soon as a reply is being read, before its first word is spoken. */
 function markReading() {
   const { status } = readAloudController.getSnapshot();
-  document.documentElement.toggleAttribute(
-    HIGHLIGHT_MARKER,
-    status !== "idle" && status !== "error",
-  );
+  const active = status !== "idle" && status !== "error";
+  if (!active) pendingRevealId = null;
+  document.documentElement.toggleAttribute(HIGHLIGHT_MARKER, active);
 }
 
 function paint() {
@@ -296,6 +298,8 @@ function paint() {
       readingRange.selectNode(formula);
       watchScroller(formula.closest<HTMLElement>(".messages-timeline-scroll"));
       follow(readingRange);
+    } else if (scroller && !scroller.isConnected) {
+      watchScroller(null);
     }
     return measureAway();
   }

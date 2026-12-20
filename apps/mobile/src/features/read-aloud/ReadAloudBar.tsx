@@ -6,9 +6,10 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { StackActions } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { memo, useEffect, useSyncExternalStore } from "react";
-import { Pressable, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import Animated, {
   Easing,
   FadeInDown,
@@ -19,6 +20,8 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { FullWindowOverlay } from "react-native-screens";
 
 import { ComposerSurface } from "../../components/ComposerSurface";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -26,6 +29,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { rootNavigationRef } from "../../lib/rootNavigation";
 import { useThreadShell } from "../../state/entities";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -45,6 +49,54 @@ const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(WAVEFORM_BAR_COUNT).f
 const BAR_SHAPE = { borderRadius: 22, borderCurve: "circular", overflow: "hidden" } as const;
 const READ_ALOUD_PREVIEW_ID = "read-aloud-preview";
 
+let presentedBarCount = 0;
+const presentedBarListeners = new Set<() => void>();
+
+function registerPresentedReadAloudBar() {
+  presentedBarCount++;
+  if (presentedBarCount === 1) {
+    for (const listener of presentedBarListeners) listener();
+  }
+  return () => {
+    presentedBarCount = Math.max(0, presentedBarCount - 1);
+    if (presentedBarCount === 0) {
+      for (const listener of presentedBarListeners) listener();
+    }
+  };
+}
+
+function isReadAloudBarPresented() {
+  return presentedBarCount > 0;
+}
+
+function subscribeReadAloudBarPresented(listener: () => void) {
+  presentedBarListeners.add(listener);
+  return () => {
+    presentedBarListeners.delete(listener);
+  };
+}
+
+function openPlayingThreadFromRoot(threadRef: ScopedThreadRef) {
+  if (!rootNavigationRef.isReady()) return;
+  const target = {
+    environmentId: String(threadRef.environmentId),
+    threadId: String(threadRef.threadId),
+  };
+  const root = rootNavigationRef.getRootState();
+  if (root) {
+    const at = root.routes.findLastIndex((entry) => {
+      if (entry.name !== "Thread") return false;
+      const params = entry.params as ReactNavigation.RootParamList["Thread"];
+      return params?.environmentId === target.environmentId && params?.threadId === target.threadId;
+    });
+    if (at !== -1) {
+      if (at !== root.index) rootNavigationRef.dispatch(StackActions.pop(root.index - at));
+      return;
+    }
+  }
+  rootNavigationRef.dispatch(StackActions.push("Thread", target));
+}
+
 function resolvePlayingThreadRef(source: ReadAloudSource | undefined): ScopedThreadRef | null {
   if (source?.environmentId && source.threadId) {
     return scopeThreadRef(EnvironmentId.make(source.environmentId), ThreadId.make(source.threadId));
@@ -63,10 +115,13 @@ export function ReadAloudBar(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
+  const openThreadLink = useOpenThreadLink(props.environmentId);
   const state = useSyncExternalStore(
     readAloudController.subscribe,
     readAloudController.getSnapshot,
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tells GlobalReadAloudBar a thread screen already renders controls.
+  useEffect(() => registerPresentedReadAloudBar(), []);
   const id = state.id;
   if (
     !id ||
@@ -86,32 +141,81 @@ export function ReadAloudBar(props: {
         source={state.source}
         currentEnvironmentId={props.environmentId}
         currentThreadId={props.threadId}
+        onOpenPlayingThread={openThreadLink}
       />
     </Animated.View>
   );
+}
+
+/**
+ * Floating mini-player shown on non-thread screens (Thread List, Home, Settings) while Read Aloud
+ * playback continues so pause, speed, stop, and jump-back controls stay reachable everywhere.
+ */
+export function GlobalReadAloudBar() {
+  const insets = useSafeAreaInsets();
+  const state = useSyncExternalStore(
+    readAloudController.subscribe,
+    readAloudController.getSnapshot,
+  );
+  const presented = useSyncExternalStore(subscribeReadAloudBarPresented, isReadAloudBarPresented);
+  const id = state.id;
+  if (
+    presented ||
+    !id ||
+    id === READ_ALOUD_PREVIEW_ID ||
+    (state.status !== "loading" && state.status !== "playing" && state.status !== "paused")
+  )
+    return null;
+
+  const overlay = (
+    <View pointerEvents="box-none" className="absolute inset-0 justify-end">
+      <Animated.View
+        className="shrink-0 px-3"
+        style={{ paddingBottom: Math.max(insets.bottom, 12) + 8 }}
+        entering={FadeInDown.duration(180)}
+        exiting={FadeOut.duration(120)}
+      >
+        <ReadAloudBarControls
+          id={id}
+          status={state.status}
+          source={state.source}
+          currentEnvironmentId={null}
+          currentThreadId={null}
+          onOpenPlayingThread={(threadRef) => openPlayingThreadFromRoot(threadRef)}
+        />
+      </Animated.View>
+    </View>
+  );
+
+  return Platform.OS === "ios" ? <FullWindowOverlay>{overlay}</FullWindowOverlay> : overlay;
 }
 
 function ReadAloudBarControls(props: {
   readonly id: string;
   readonly status: "loading" | "playing" | "paused";
   readonly source: ReadAloudSource | undefined;
-  readonly currentEnvironmentId: EnvironmentId;
-  readonly currentThreadId: ThreadId;
+  readonly currentEnvironmentId: EnvironmentId | null;
+  readonly currentThreadId: ThreadId | null;
+  readonly onOpenPlayingThread: (threadRef: ScopedThreadRef, title: string) => void;
 }) {
-  const { id, status, source, currentEnvironmentId, currentThreadId } = props;
+  const { id, status, source, currentEnvironmentId, currentThreadId, onOpenPlayingThread } = props;
   const gt = useGT();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const settings = useReadAloudSettings();
   const away = useSyncExternalStore(subscribeReadAloudAway, getReadAloudAway);
-  const openThreadLink = useOpenThreadLink(currentEnvironmentId);
   const playingThreadRef = resolvePlayingThreadRef(source);
   const playingThreadShell = useThreadShell(playingThreadRef);
-  const currentThreadKey = `${currentEnvironmentId}:${currentThreadId}`;
+  const currentThreadKey =
+    currentEnvironmentId !== null && currentThreadId !== null
+      ? `${currentEnvironmentId}:${currentThreadId}`
+      : null;
   const isOtherThread =
-    playingThreadRef !== null
-      ? playingThreadRef.environmentId !== currentEnvironmentId ||
-        playingThreadRef.threadId !== currentThreadId
-      : !id.startsWith(`${currentThreadKey}:`);
+    currentThreadKey === null
+      ? true
+      : playingThreadRef !== null
+        ? playingThreadRef.environmentId !== currentEnvironmentId ||
+          playingThreadRef.threadId !== currentThreadId
+        : !id.startsWith(`${currentThreadKey}:`);
   const playingThreadTitle =
     playingThreadShell?.title?.trim() || source?.threadTitle?.trim() || gt`Another chat`;
   const levels = useSharedValue(SILENT_LEVELS);
@@ -169,7 +273,7 @@ function ReadAloudBarControls(props: {
               disabled={playingThreadRef === null}
               className="h-11 min-w-0 shrink flex-row items-center gap-1.5 active:opacity-70"
               onPress={() => {
-                if (playingThreadRef) openThreadLink(playingThreadRef, playingThreadTitle);
+                if (playingThreadRef) onOpenPlayingThread(playingThreadRef, playingThreadTitle);
               }}
             >
               <SymbolView
