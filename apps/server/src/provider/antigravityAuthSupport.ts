@@ -28,6 +28,13 @@ export const ANTIGRAVITY_AUTH_STDOUT_PREFIX =
 export const ANTIGRAVITY_AUTH_BROWSER_MARKER = "__T3_ANTIGRAVITY_AUTH_URL__";
 export const ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE =
   "Sign in to Antigravity in Settings before you continue.";
+export const ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE =
+  "Antigravity could not verify your Google sign-in because Google did not answer. Check your connection and try again.";
+
+// The 1.5+ CLI answers `authenticate` with this internal error when it has no sign-in and no display.
+const NATIVE_CLI_NO_BROWSER_PREFIX = "No browser is available here";
+const CLI_LOG_NAME = /^acp-server-\d{8}_\d{6}-\d+\.log$/;
+const MAX_CLI_LOG_BYTES = 4 * 1024 * 1024;
 
 const maxAuthorizationUrlLength = 16_384;
 const maxBrowserHelperLineLength =
@@ -163,10 +170,43 @@ function authSupportError(detail: string) {
 
 export function isAntigravitySignInRequiredError(error: unknown): boolean {
   return (
-    (isAcpRequestError(error) && error.code === -32000) ||
+    (isAcpRequestError(error) &&
+      (error.code === -32000 ||
+        (error.code === -32603 && error.errorMessage.startsWith(NATIVE_CLI_NO_BROWSER_PREFIX)))) ||
     (isAcpTransportError(error) && error.detail === ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE)
   );
 }
+
+/**
+ * The 1.5+ CLI answers `authenticate` identically for no sign-in, a token Google rejected, and a
+ * refresh that never reached Google. Only the newest process log distinguishes network failures.
+ */
+export const antigravityTokenRefreshUnreachable = Effect.fn("antigravityTokenRefreshUnreachable")(
+  function* (profileDirectory: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const logDirectory = path.join(profileDirectory, "antigravity-acp", "log");
+    const newest = (yield* fs.readDirectory(logDirectory))
+      .filter((name) => CLI_LOG_NAME.test(name))
+      .toSorted()
+      .at(-1);
+    if (newest === undefined) return false;
+    const logPath = path.join(logDirectory, newest);
+    if (Number((yield* fs.stat(logPath)).size) > MAX_CLI_LOG_BYTES) return false;
+    const verdict = (yield* fs.readFileString(logPath))
+      .split("\n")
+      .findLast(
+        (line) =>
+          line.includes("keyringAuth: timed out after") ||
+          line.includes("keyringAuth: token validation failed due to network error") ||
+          line.includes("token refresh failed due to network error:") ||
+          line.includes("keyringAuth: saved token invalid: "),
+      );
+    // Google's own refusals come from Go's oauth2 package; transport failures do not.
+    return verdict !== undefined && !verdict.includes("keyringAuth: saved token invalid: oauth2:");
+  },
+  Effect.orElseSucceed(() => false),
+);
 
 export interface AntigravityInstanceDirectories {
   readonly profile: string;

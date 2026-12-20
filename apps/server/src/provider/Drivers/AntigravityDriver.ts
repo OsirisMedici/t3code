@@ -17,7 +17,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { HttpClient } from "effect/http";
-import type { AcpError } from "effect-acp/errors";
+import { AcpTransportError, type AcpError } from "effect-acp/errors";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
@@ -28,9 +28,11 @@ import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
+  ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  antigravityTokenRefreshUnreachable,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -254,15 +256,27 @@ export const AntigravityDriver: ProviderDriver<
       return {
         ...runtime,
         start: () =>
-          runtime
-            .start()
-            .pipe(
-              Effect.tapError((cause): Effect.Effect<void> =>
-                input.onAuthorizationUrl === undefined && isAntigravitySignInRequiredError(cause)
-                  ? provider.onAuthRequired
-                  : Effect.void,
-              ),
+          runtime.start().pipe(
+            Effect.catchIf(
+              (cause) =>
+                input.onAuthorizationUrl === undefined && isAntigravitySignInRequiredError(cause),
+              (cause) =>
+                antigravityTokenRefreshUnreachable(profileDirectory).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                  Effect.flatMap((unreachable) =>
+                    unreachable
+                      ? Effect.fail(
+                          new AcpTransportError({
+                            detail: ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
+                            cause,
+                          }),
+                        )
+                      : provider.onAuthRequired.pipe(Effect.andThen(Effect.fail(cause))),
+                  ),
+                ),
             ),
+          ),
       };
     });
 
@@ -482,10 +496,13 @@ export const AntigravityDriver: ProviderDriver<
               instanceId,
               detail: isAntigravitySignInRequiredError(cause)
                 ? "Sign in to Antigravity in provider settings before refreshing models."
-                : cause._tag === "ProviderSetupError" &&
-                    (cause.operation === "configure" || cause.operation === "start")
+                : cause._tag === "AcpTransportError" &&
+                    cause.detail === ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE
                   ? cause.detail
-                  : "Could not refresh Antigravity models. The previous model list is unchanged.",
+                  : cause._tag === "ProviderSetupError" &&
+                      (cause.operation === "configure" || cause.operation === "start")
+                    ? cause.detail
+                    : "Could not refresh Antigravity models. The previous model list is unchanged.",
               cause,
             }),
       ),

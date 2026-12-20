@@ -353,6 +353,68 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect.skipIf(windowsHost)(
+    "keeps the Google sign-in and models when token refresh cannot reach Google",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        yield* h.refresh();
+        const before = yield* h.instance.snapshot.getSnapshot;
+        h.controls.selected = h.signedOut;
+        const logDirectory = h.path.join(h.profileDirectory, "antigravity-acp", "log");
+        yield* h.fs.makeDirectory(logDirectory, { recursive: true });
+
+        // agy 1.6.1 instant offline DNS failure even while the access token is not expired.
+        const dnsLogPath = h.path.join(logDirectory, "acp-server-20261220_160648-50588.log");
+        yield* h.fs.writeFileString(
+          dnsLogPath,
+          [
+            "I1220 16:06:48.290067 201 keyring.go:60] keyringAuth: loaded token, expiry=2026-12-20 16:11:16 +0530 IST expired=false",
+            'W1220 16:06:48.306042 201 browser.go:402] token refresh failed due to network error: Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host',
+            'W1220 16:06:48.306392 201 keyring.go:71] keyringAuth: token validation failed due to network error (token may still be valid): Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host',
+            "",
+          ].join("\n"),
+        );
+        const dnsError = yield* h.refresh().pipe(Effect.flip);
+        expect(dnsError.detail).toContain("could not verify your Google sign-in");
+        const afterDns = yield* h.instance.snapshot.getSnapshot;
+        expect(afterDns.auth).toEqual(before.auth);
+        expect(afterDns.models).toEqual(before.models);
+        expect(afterDns.slashCommands).toEqual(before.slashCommands);
+
+        // agy 1.5.30+ 15s keyring refresh timeout followed by context canceled.
+        const timeoutLogPath = h.path.join(logDirectory, "acp-server-20261220_160700-50599.log");
+        yield* h.fs.writeFileString(
+          timeoutLogPath,
+          [
+            "I1220 16:07:00.046007 198 keyring.go:60] keyringAuth: loaded token, expiry=2026-12-20 16:11:16 +0530 IST expired=false",
+            "W1220 16:07:15.046247 69 keyring.go:117] keyringAuth: timed out after 15s, skipping keyring auth",
+            'W1220 16:07:15.050866 198 browser.go:404] token refresh failed: Post "https://oauth2.googleapis.com/token": context canceled',
+            'I1220 16:07:15.050897 198 keyring.go:73] keyringAuth: saved token invalid: Post "https://oauth2.googleapis.com/token": context canceled',
+            "",
+          ].join("\n"),
+        );
+        const timeoutError = yield* h.refresh().pipe(Effect.flip);
+        expect(timeoutError.detail).toContain("could not verify your Google sign-in");
+        const afterTimeout = yield* h.instance.snapshot.getSnapshot;
+        expect(afterTimeout.auth).toEqual(before.auth);
+        expect(afterTimeout.models).toEqual(before.models);
+
+        // A genuine Google OAuth rejection must still clear the sign-in.
+        const revokedLogPath = h.path.join(logDirectory, "acp-server-20261220_160800-50610.log");
+        yield* h.fs.writeFileString(
+          revokedLogPath,
+          'I1220 16:08:00.194712 283 keyring.go:73] keyringAuth: saved token invalid: oauth2: "invalid_grant" "Bad Request"\n',
+        );
+        const revokedError = yield* h.refresh().pipe(Effect.flip);
+        expect(revokedError.detail).toContain("Sign in to Antigravity");
+        const afterRevoked = yield* h.instance.snapshot.getSnapshot;
+        expect(afterRevoked.auth.status).toBe("unauthenticated");
+        expect(afterRevoked.models).toEqual([]);
+        yield* h.assertClosed;
+      }).pipe(Effect.scoped),
+  );
+
   it.effect.skipIf(windowsHost)("keeps the previous catalog when executable resolution fails", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();
