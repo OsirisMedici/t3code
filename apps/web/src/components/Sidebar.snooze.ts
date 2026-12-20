@@ -11,13 +11,13 @@ import {
 import type { MessageResolver } from "../i18n/messages";
 import { getFormattingLocale } from "../i18n/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { serverEnvironment } from "../state/server";
 import { formatShortTimestamp } from "../timestampFormat";
 import { toastManager } from "./ui/toast";
 
 export { snoozeWakeLabel, type SnoozePreset };
 
-/** The snooze menu for a thread, from its environment's presets, read when the menu opens. */
 export function resolveSnoozePresets(
   now: Date,
   timestampFormat: TimestampFormat,
@@ -54,9 +54,13 @@ export function pickSnoozePreset(
 
 function snoozeOptions(timestampFormat: TimestampFormat, environmentId: EnvironmentId) {
   const locale = getFormattingLocale();
-  const presets = appAtomRegistry.get(
-    serverEnvironment.settingsValueAtom(environmentId),
-  )?.snoozePresets;
+  const localId = appAtomRegistry.get(localEnvironmentIdAtom);
+  const readPresets = (id: EnvironmentId) =>
+    appAtomRegistry.get(serverEnvironment.settingsValueAtom(id))?.snoozePresets;
+  const presets =
+    localId === null || localId === environmentId
+      ? readPresets(environmentId)
+      : (readPresets(localId) ?? readPresets(environmentId));
   return {
     ...(presets ? { presets } : {}),
     formatTime: (date: Date) => formatShortTimestamp(date.toISOString(), timestampFormat, locale),
