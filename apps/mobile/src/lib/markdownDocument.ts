@@ -3,6 +3,7 @@ import { unified, type Processor } from "unified";
 import remarkParse from "remark-parse";
 import remarkGfm from "remark-gfm";
 import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPaths";
+import { remarkOrderedListInterruption } from "@t3tools/shared/markdownOrderedLists";
 import {
   absoluteFilePathMatches,
   inlineCodeFileLinkRegexFor,
@@ -19,7 +20,11 @@ import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path"
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
+const parser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkOrderedListInterruption)
+  .use(remarkKeepWindowsProsePaths);
 export type MarkdownNode = Root | RootContent;
 
 // A message usually reaches native unchanged by the HTML pass, so the file link pass after it
@@ -520,6 +525,7 @@ function transformNativeMarkdown(
   const markdown = ownAutolinkParse ? markdownWithNativeAutolinks(input) : input;
   const linkUrls = autolinks && !ownAutolinkParse && /https?:\/\//i.test(markdown);
   const breakTables = tableBreaks && mayHaveTableUnderText(markdown);
+  const breakOrderedLists = tableBreaks && mayHaveNonOneOrderedListUnderText(markdown);
   let linkFiles = false;
   if (fileLink) {
     for (const [, code] of markdown.matchAll(INLINE_CODE_SPAN)) {
@@ -535,7 +541,8 @@ function transformNativeMarkdown(
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
   const linkProseFiles =
     fileLink !== undefined && absoluteFilePathMatches(markdown, drivePaths).length > 0;
-  if (!linkFiles && !linkProseFiles && !breakTables && !linkUrls) return markdown;
+  if (!linkFiles && !linkProseFiles && !breakTables && !breakOrderedLists && !linkUrls)
+    return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: MarkdownEdit[] = [];
   const fileEdits: MarkdownEdit[] = [];
@@ -605,6 +612,27 @@ function transformNativeMarkdown(
             end: lineStart + header.length,
             content: `${markers.trimEnd()}${ending}${markers}`,
           });
+        } else if (
+          breakOrderedLists &&
+          child.type === "list" &&
+          child.ordered === true &&
+          previous?.type === "paragraph" &&
+          start?.offset !== undefined &&
+          previous.position?.end.line === start.line - 1 &&
+          (child.start !== 1 || /^0+1[.)]/.test(source.slice(start.offset)))
+        ) {
+          let lineStart = start.offset;
+          while (lineStart > 0 && !/[\r\n]/.test(source[lineStart - 1]!)) lineStart -= 1;
+          const ending =
+            lineStart >= 2 && source[lineStart - 2] === "\r" && source[lineStart - 1] === "\n"
+              ? "\r\n"
+              : (source[lineStart - 1] ?? "\n");
+          const [, prefix = ""] = /^([ \t>]*)/.exec(source.slice(lineStart)) ?? [];
+          edits.push({
+            start: lineStart,
+            end: lineStart,
+            content: `${prefix.replace(/[ \t]+$/, "")}${ending}`,
+          });
         }
         const urlEdit =
           linkUrls && !inMath && child.type === "link"
@@ -623,6 +651,12 @@ function transformNativeMarkdown(
   if (breakTables && rewritesPipe)
     return markdownWithTableBreaks(applyMarkdownEdits(markdown, fileEdits));
   return applyMarkdownEdits(markdown, edits);
+}
+
+function mayHaveNonOneOrderedListUnderText(markdown: string): boolean {
+  return /(?:^|\r\n|\r|\n)[ \t>]*\S[^\r\n]*(?:\r\n|\r|\n)[ \t>]*(?:0\d*|[2-9]\d*|1\d+)[.)][ \t]+\S/.test(
+    markdown,
+  );
 }
 
 // A delimiter row such as `|---|:--:|`, possibly inside a blockquote or list item.

@@ -13,6 +13,7 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { separateInterruptingOrderedLists } from "@t3tools/shared/markdownOrderedLists";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
@@ -1630,8 +1631,12 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
         : { escapeHtml: options.escapeHtml }),
   };
   const insights = options.insights ? insightSource(text, renderOptions) : null;
-  const source = insights?.source ?? text;
-  const tree = insights?.tree ?? parse(source, renderOptions);
+  const baseSource = insights?.source ?? text;
+  const orderedLists = separateInterruptingOrderedLists(baseSource);
+  const source = orderedLists?.source ?? baseSource;
+  const tree = orderedLists
+    ? parse(source, renderOptions)
+    : (insights?.tree ?? parse(source, renderOptions));
   let documentDefinitions: string[] | undefined;
   const walk: Walk = {
     definitions: (markdown) =>
@@ -1658,10 +1663,14 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
   const hast = sanitizeChatHast(tree);
-  if (insights) {
-    restorePositions(hast, insights.toOriginal);
+  const toOriginal =
+    orderedLists && insights
+      ? (offset: number) => insights.toOriginal(orderedLists.toOriginal(offset))
+      : (orderedLists?.toOriginal ?? insights?.toOriginal);
+  if (toOriginal) {
+    restorePositions(hast, toOriginal);
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
-    restorePositions({ type: "root", children: [...walk.math.values()] }, insights.toOriginal);
+    restorePositions({ type: "root", children: [...walk.math.values()] }, toOriginal);
   }
   if (walk.math.size > 0) restoreMath(hast, walk.math);
   if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
