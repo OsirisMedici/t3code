@@ -20,6 +20,7 @@ import type { MessageResolver } from "~/i18n/messages";
 import {
   resolveServerSelfUpdateCapability,
   resolveVersionMismatch,
+  serverReleaseVersion,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import {
@@ -88,9 +89,10 @@ const UPDATE_ON_THAT_MACHINE = msg("update T3 Code on that machine");
 /** The registry can know a release this app's own check has not found yet. Only a newer release on
  * the app's track raises the version servers move to. */
 export function resolveFleetTargetVersion(
-  appTarget: string,
+  desktopTarget: string,
   registryVersion: string | null,
 ): string {
+  const appTarget = serverReleaseVersion(desktopTarget);
   return registryVersion !== null &&
     cliReleaseChannelOf(registryVersion) === cliReleaseChannelOf(appTarget) &&
     compareSemverVersions(registryVersion, appTarget) > 0
@@ -651,7 +653,9 @@ export function resolveRestoredRetry(
   ) {
     return "current";
   }
-  return collectServerUpdateTargets([current], targetVersion, m).targets[0] ?? null;
+  return (
+    collectServerUpdateTargets([current], serverReleaseVersion(targetVersion), m).targets[0] ?? null
+  );
 }
 
 export function isServerUpdateHandedOff(state: ServerUpdateState): boolean {
