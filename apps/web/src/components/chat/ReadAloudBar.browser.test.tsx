@@ -14,6 +14,7 @@ import {
   hasReadAloudRightRailClearance,
   READ_ALOUD_RAIL_MIN_GUTTER_PX,
   ReadAloudBar,
+  resolvePlayingThreadRef,
 } from "./ReadAloudBar";
 import { ReadAloudButton } from "./ReadAloudButton";
 
@@ -142,6 +143,10 @@ describe("ReadAloudBar and opening ReadAloudButton (SCA-187, SCA-188, SCA-189)",
 
   it("keeps playing across chat switches, names the playing chat, and jumps back in one click", async () => {
     await setupSystemReadAloudTest();
+    expect(resolvePlayingThreadRef({ routeThreadKey: "ocean:mcp:launch:alpha" })).toEqual({
+      environmentId: "ocean",
+      threadId: "mcp:launch:alpha",
+    });
     const onJumpToThread = vi.fn();
     const sourceA = {
       environmentId: "env-1",
