@@ -102,6 +102,8 @@ export interface ReadAloudBarProps {
   } | null;
   /** True when the timeline has enough empty right gutter for the floating vertical rail. */
   readonly hasRightRailGutter?: boolean;
+  /** Right inset (px) reserved by floating right-side canvas chrome such as the thread details card. */
+  readonly rightRailOffsetPx?: number;
   /** Navigates back to the thread whose message is currently playing aloud. */
   readonly onJumpToThread?: (threadRef: ScopedThreadRef) => void;
 }
@@ -111,6 +113,7 @@ export function ReadAloudBar({
   routeThreadKey,
   latestReadable = null,
   hasRightRailGutter = false,
+  rightRailOffsetPx = 0,
   onJumpToThread,
 }: ReadAloudBarProps) {
   const gt = useGT();
@@ -288,7 +291,8 @@ export function ReadAloudBar({
     if (!latestReadable || !hasRightRailGutter) return null;
     return (
       <div
-        className="group/read-aloud-edge pointer-events-auto absolute top-24 right-0 z-40 hidden h-36 w-12 items-center justify-end pr-2.5 sm:flex"
+        className="group/read-aloud-edge pointer-events-auto absolute top-24 z-40 hidden h-36 w-12 items-center justify-end pr-2.5 sm:flex"
+        style={{ right: rightRailOffsetPx }}
         data-testid="read-aloud-edge-trigger"
       >
         <button
@@ -326,7 +330,10 @@ export function ReadAloudBar({
 
   if (useDockedBar) {
     return (
-      <div className="shrink-0 px-3 pt-2 pb-1" data-testid="read-aloud-docked-container">
+      <div
+        className="chat-composer-lane shrink-0 pt-2 pb-1"
+        data-testid="read-aloud-docked-container"
+      >
         <div
           role="toolbar"
           aria-label={gt`Read aloud`}
@@ -524,7 +531,7 @@ export function ReadAloudBar({
     <>
       {/* In-flow top notice while click-to-read block selection mode is armed */}
       {pickMode ? (
-        <div className="shrink-0 px-3 pt-2 pb-1">
+        <div className="chat-composer-lane shrink-0 pt-2 pb-1">
           <div
             role="status"
             data-testid="read-aloud-pick-banner"
@@ -550,8 +557,8 @@ export function ReadAloudBar({
 
       {/* Wide desktop: floating draggable right-edge Speechify rail inside verified right gutter */}
       <div
-        className="pointer-events-none absolute right-3 z-40 flex flex-col items-end gap-2"
-        style={{ top: railTop }}
+        className="pointer-events-none absolute z-40 flex flex-col items-end gap-2"
+        style={{ top: railTop, right: 12 + rightRailOffsetPx }}
         data-testid="read-aloud-floating-rail"
       >
         <div className="relative flex items-start">

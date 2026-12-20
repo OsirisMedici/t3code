@@ -29,7 +29,8 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
-import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
+import { ChatCanvasContext, ChatCanvasTimelineContext } from "./ChatCanvasContext";
+import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
@@ -512,6 +513,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const gt = useGT();
   const canvas = use(ChatCanvasTimelineContext);
+  const chatCanvas = use(ChatCanvasContext);
   const previewEndInset = canvas?.previewEndInset;
   const contentInsetEndAdjustment =
     previewEndInset == null ? composerInsetEnd : Math.max(composerInsetEnd, previewEndInset);
@@ -1060,7 +1062,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setFindListReady(true);
   };
   const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
-  const [readAloudHasRightRailGutter, setReadAloudHasRightRailGutter] = useState(false);
+  const [timelineRightGutterPx, setTimelineRightGutterPx] = useState(0);
+  const detailsCardInlineOpen = useRightPanelStore((state) =>
+    citationThreadRef
+      ? selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, citationThreadRef, "inline")
+      : false,
+  );
+  const readAloudRightRailOffsetPx =
+    chatCanvas?.detailsCardPlacement && detailsCardInlineOpen
+      ? Math.max(0, Math.round(chatCanvas.container.width - chatCanvas.detailsCardPlacement.x))
+      : 0;
+  const readAloudHasRightRailGutter = hasReadAloudRightRailClearance(
+    timelineRightGutterPx - readAloudRightRailOffsetPx,
+  );
   // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
   // while full screen releases its pin too.
   const onAppFullscreenChange = (rowId: string, fullscreen: boolean) => {
@@ -1428,15 +1442,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const laneRect = lane ? lane.getBoundingClientRect() : null;
     // ChatCanvas can shift the lane off center, so measure each side's actual gutter.
     const sideGutter = laneRect ? laneRect.left - viewportRect.left : 0;
-    const rightGutter = laneRect ? viewportRect.right - laneRect.right : 0;
+    const rightGutter = laneRect ? Math.max(0, Math.round(viewportRect.right - laneRect.right)) : 0;
     const nextHasPersistentGutter = resolveTimelineMinimapHasPersistentGutter(sideGutter);
     setMinimapHasPersistentGutter((current) =>
       current === nextHasPersistentGutter ? current : nextHasPersistentGutter,
     );
-    const nextReadAloudHasRightRailGutter = hasReadAloudRightRailClearance(rightGutter);
-    setReadAloudHasRightRailGutter((current) =>
-      current === nextReadAloudHasRightRailGutter ? current : nextReadAloudHasRightRailGutter,
-    );
+    setTimelineRightGutterPx((current) => (current === rightGutter ? current : rightGutter));
     const nextHitStrip = resolveTimelineMinimapHitStrip(sideGutter);
     setMinimapHitStrip((current) =>
       current.left === nextHitStrip.left && current.width === nextHitStrip.width
@@ -1939,7 +1950,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       <>
         {activityAnnouncer}
         <div
-          className="relative flex h-full min-h-0 flex-col ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
+          className="relative flex h-full min-h-0 flex-col"
           data-timeline-loading={hideEmptyPlaceholder ? "true" : undefined}
         >
           <ReadAloudBar
@@ -1949,7 +1960,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             onJumpToThread={(ref) => onOpenThread(ref.threadId, ref.environmentId)}
           />
           <div
-            className="relative flex min-h-0 flex-1 items-center justify-center"
+            className="relative flex min-h-0 flex-1 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
             style={{ paddingBottom: hideEmptyPlaceholder ? undefined : emptyPlaceholderInset }}
           >
             {footerStatus === null ? null : (
@@ -1997,6 +2008,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               routeThreadKey={routeThreadKey}
               latestReadable={latestReadable}
               hasRightRailGutter={readAloudHasRightRailGutter}
+              rightRailOffsetPx={readAloudRightRailOffsetPx}
               onJumpToThread={(ref) => onOpenThread(ref.threadId, ref.environmentId)}
             />
             {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
