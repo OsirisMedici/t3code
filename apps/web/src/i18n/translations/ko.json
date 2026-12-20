@@ -5417,6 +5417,9 @@
   "967d2af58c666135": "미리 보기 브라우저 대화 상자에 응답",
   "5d5780a305e11a0b": "미리 보기 페이지 스냅샷 찍기",
   "363ac2c20d8ab7c3": "미리 보기 브라우저 사용",
+  "dd789a9abdfd85a2": "Run a batch in the preview browser",
+  "2e58039131d7eb71": "List WebMCP tools in the preview browser",
+  "01f3fdbec6933aea": "Call a WebMCP tool in the preview browser",
   "2a2f509dc02395c0": "미리 보기 브라우저에서 클릭",
   "baed1a3d4278b6be": "미리 보기 브라우저에서 키 누르기",
   "a7bf7ffd893e5bb7": "미리 보기 브라우저에 입력",
@@ -7411,6 +7414,24 @@
   "9fc9c45ad6a9bd17": "스레드 작업을 사용할 수 없음",
   "c09ae2eda0c0bdb5": "이 연결로는 선택한 스레드 중 하나 이상을 변경할 수 없습니다.",
   "b80b9f86f2172c46": "모든 프로젝트",
+  "8cb48ff09b70fdb5": "Could not save or load. Check the fields and reload the latest revision.",
+  "53e463f5183711ff": "Menu editor",
+  "6de6aca906c53ac0": ["Revision ", ["version"]],
+  "297f415036fbc412": "History",
+  "8da2cb2319c96a81": "Discard",
+  "88fe7d1bad5f1ce0": "Another edit landed. Discard to reload.",
+  "1677bdc6222c6811": "Menu unavailable. Keeping the last good version.",
+  "2e67722375b8f543": "Original defaults",
+  "38cff4f1fa314e4a": "Restore",
+  "effdb15e5e4112d8": "Quick bar",
+  "804c13ea63278c56": "Number of shortcuts",
+  "34a559000b0b8258": "Add shortcut",
+  "a998cecaec0bd1b5": "Automatic · add shortcut",
+  "b35f3e01cce70c76": "Reset",
+  "809387cca456d3c8": "Library",
+  "a8741f5db9d12e7a": "Grouped",
+  "03b37e217c7845b6": "Flat list",
+  "cee17057b794c79e": "Descriptions",
   "7f1ecb85ce32596b": "브랜치를 복사하지 못했습니다",
   "373e4ba119612e4e": "스레드 ID를 복사하지 못했습니다",
   "98fc8937fe327596": "스레드 제목은 비워 둘 수 없습니다",
@@ -7841,7 +7862,15 @@
       "plural",
       {
         "other": [
-          ["term", "select", { "cr": "변경 요청", "mr": "병합 요청", "other": "풀 리퀘스트" }],
+          [
+            "term",
+            "select",
+            {
+              "cr": "변경 요청",
+              "mr": "병합 요청",
+              "other": "풀 리퀘스트"
+            }
+          ],
           " ",
           ["count"],
           "개"
@@ -10285,6 +10314,8 @@
   "7ac4455553fe632a": "계속",
   "dbdefddd97dbdbac": "스레드 이동",
   "2eb5dc55455e0d27": "(빈 응답)",
+  "fbca04f7b07d78f0": "Pause paragraph",
+  "a0fe7ca85a86dc42": "Read aloud from this paragraph",
   "afe99176d9110617": "이 응답에서 포크",
   "11fc20f20336b19a": "이 응답에 답장",
   "f6958f38dc87c712": "이 응답에서 포크",
@@ -10713,6 +10744,24 @@
   "782f53e41d8cb118": "전체 액세스",
   "6420d1b544e25bc0": "확인 없이 명령과 편집을 허용합니다.",
   "f3e628efe079a3fc": [["organization"], "에서 스레드를 ", ["mode"], " 모드로 제한합니다."],
+  "f3889d2f327cb96f": "Check open chats, show decisions and keep follow-ups in their original chats.",
+  "458575f0501b6a40": "Rank ten ways to improve a customer's whole job. Build only approved ideas.",
+  "68be65b8a49713b4": "Plan a feature or build it in Ocean. Verify the change before opening a PR.",
+  "3c7b7586aa74019c": "Reproduce the failure and add a regression check that proves the fix.",
+  "dc3b5699d14dcd50": "Review code, check risks or walk through the app visibly on request.",
+  "130292f5e807d464": "Compare layouts and show the result in Light mode on two screen sizes.",
+  "31dd8bc7713b311d": "Release approved work and verify it on the team's official app.",
+  "4d2a0eed76577029": "Start or resume a private Ocean sandbox for builds, tests and previews.",
+  "da604b0a6c990222": "Check client or team updates, review WhatsApp and draft replies for approval.",
+  "f1e285461b0b6dd5": "Plan eight Eden boards using buyer research and verified client examples.",
+  "45b0fdee093413ec": "Check T3 settings and connections or prepare a requested Nightly update.",
+  "b33a4be91fafcb5b": "Audit storage or check skill updates. Get approval before changing anything.",
+  "a4f2397437b5a6dc": "Draft a personal X post. Identify fork changes and credit the T3 team.",
+  "96df442c7987d440": "Keep the writer's meaning and cut vague claims, filler and jargon.",
+  "f80b31d45b12a680": "Review the selected teammate's messages and open items. Ask before follow-ups.",
+  "aed7dd18969eb3cb": "Review a chat, date range or checkpoint without advancing unread batches.",
+  "e100629d33097647": "Preview pack changes. Apply or publish only within a separate approval.",
+  "a1968124a81cda21": "Test what a change could break in other parts of the app.",
   "d7cb45af5c78b157": "로컬 체크아웃 또는 워크트리",
   "4a5b2fa42b4f00e5": "브랜치 및 풀 리퀘스트",
   "aa3c0b142e86e0b7": "변경 사항",
@@ -11237,6 +11286,9 @@
   "830c0d59f168e295": "기기를 하나로 연결하세요. 이 환경을 게시하고 나머지를 연결하는 일을 한곳에서 할 수 있습니다.",
   "caaf2ca5395728f5": "다시 표시하지 않음",
   "fb4516dffeebe159": "완료",
+  "e87cab9e8af2e2c2": "Jump to current",
+  "978d4257c3d14a12": "Voice",
+  "c0a4841052a648d1": "Loading voices…",
   "a4461ecfdea68985": "아직 계정에 게시된 다른 환경이 없습니다. 다른 기기에서 게시하면 여기에 표시됩니다.",
   "1a8f76b3aee18b3c": "현재 설치 확인 중",
   "eff1b91c43c2b398": "설치 프로그램 대기 중",
@@ -11693,6 +11745,8 @@
   "2d65ecab1d4b2e9e": "오디오 미리보기",
   "6b15826a94660c9d": "낭독 일시 정지",
   "e8390228d598643b": "소리 내어 읽기",
+  "7cf8efdbfe38b6ac": ["Change voice: ", ["voice"]],
+  "f5fcd5493cf06cbd": ["Read-aloud speed: ", ["speed"]],
   "db2ceba8607de735": "낭독을 재생할 수 없습니다.",
   "23bbde5000dbfcac": [["number"], "장"],
   "2eadad21918d4f2e": "이전 장",
@@ -12119,6 +12173,9 @@
   "d37430d49c7b81e2": "담당자",
   "6c153c606975ca7d": "담당자를 변경하려면 이 트래커에 대한 분류 권한이 필요합니다.",
   "43fd78982dfdb01f": "설명",
+  "c2c2228283f4d3a3": "Group under",
+  "aba9d2a430a66a06": "Top level",
+  "4c0e7576fac85523": "Recommend",
   "5409427d66947407": "설명 편집",
   "0b1272e86761a7d9": "_설명이 없습니다._",
   "7a35b2050efbd057": ["활동(", ["count"], ")"],
@@ -12144,6 +12201,28 @@
   ],
   "c6cd4fa0f73cfbee": "모든 사람",
   "74f2a3cac928b01b": "모두 표시",
+  "cc61c0e08d01bcfe": "All",
+  "24c304e4d3456565": ["For ", ["project"]],
+  "4fbefb1c7c9b4642": [["count"], " skills"],
+  "edbf20fd9c940163": "Clear filters",
+  "28dfce9a2a4e2ba7": "After the last reply",
+  "926f1194ed57c39b": "For your draft",
+  "d09bd9f3042a5e63": "Project shortcuts",
+  "49e701709faf9c13": "Choose the skills you want to include.",
+  "ac99aeac5316749e": "Browse all skills",
+  "9199390014cb32c3": "Consider a second check before moving on.",
+  "567290bacecb34ad": "No additional matches. Check the library for other options.",
+  "4f4eb5fbca316a97": "Based on your draft, latest exchange and project. Already mentioned skills are excluded.",
+  "fc22fc9933dc34c2": "Used together more than once",
+  "9e1c87eaae8a9614": "Save workflow",
+  "9dd300d895fbea03": ["Saved for ", ["project"]],
+  "bd631e99679b1800": "Remove workflow",
+  "d0c29c9180799f56": "Start a workflow",
+  "462707b8d4336109": "Prompt only",
+  "104f8478911a6be7": ["Add ", ["count"], " to draft"],
+  "4639226f223a5537": "Add skills to draft",
+  "e533a69180a2b268": "Learn locally",
+  "00bf05f8d011afbc": "Clear history",
   "012b7628608bc604": "일치하는 프로젝트가 없습니다.",
   "af7eb4f9c7f0f575": "필터",
   "08247dd39b0c85ff": "담당자",
@@ -12776,6 +12855,7 @@
   "a29ce759c3db9fc9": "스크린샷 저장됨",
   "a080811179b9fbee": "녹화 저장됨",
   "fd70fd2901ce4695": "채팅에 첨부",
+  "18e5707fbb0bbd10": "Unable to copy screenshot",
   "f5c8b08a9b00899b": "스크린샷 경로를 복사할 수 없습니다",
   "a46a40ee11ab130e": "녹화 경로를 복사할 수 없습니다",
   "409b7b3fddc75973": "녹화를 중지할 수 없습니다",
@@ -12889,9 +12969,15 @@
   "3e42814d5a07cf27": "연결",
   "2fa87a620c5db1e0": "풀 리퀘스트 연결",
   "d623762e04508b76": [
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " 님이 ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     "(으)로 병합하려고 합니다"
   ],
   "0c29d9cc83d6b7a4": "관리자 액세스를 저장할 수 없습니다",
@@ -13069,6 +13155,14 @@
   "21143872c444ccc5": "아티팩트를 불러올 수 없습니다",
   "8a1f9bbe21d7c3c8": "이전",
   "5eb8c8980296dbfb": "다음",
+  "6ceaa00783d71a45": "Save routine",
+  "b88d605486bd682f": "Review selected skills",
+  "80eea8bf570080ab": "Review",
+  "64be9fc1e3bf6eec": "What am I missing?",
+  "ba02234297d480db": "Skills Copilot",
+  "88f70da7d4fba5c3": [["project"], " · ", ["count"], " available · Only adds to your draft"],
+  "d1535d01f262b73e": "No skills are available for this provider and workspace. Try a provider with skills enabled.",
+  "199e166198de25b9": "Find a skill or describe a task",
   "c317fa79a76d4963": "소스",
   "552a619e54d5a384": "이 리비전에는 아티팩트가 없습니다",
   "92bb23bf0e906311": ["이 브랜치는 ", ["baseBranch"], "보다 오래되었습니다."],
@@ -14441,7 +14535,14 @@
   "90084d8fffa782d8": "내가 연결함",
   "d7ed527e069220cf": "이 스레드에서 생성됨",
   "8f6d43742110dd63": "에이전트가 연결함",
-  "a3d03da7c8b9912e": [{ "i": 1, "v": "v" }, " ", "연결됨"],
+  "a3d03da7c8b9912e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "연결됨"
+  ],
   "3b86a20ad2f01d95": "스택에서 발견됨",
   "edd5611a96a67013": "무시됨",
   "3d6039f3e56f6448": "호스트 상태 대기 중",
@@ -14473,8 +14574,24 @@
   "4b45e056cfaefaf6": "스레드에서 제외",
   "5f029a6440de2840": "연결된 항목을 사용할 수 없음",
   "f4c3f09d10b451b3": "스레드의 환경을 사용할 수 없습니다.",
-  "d2645d42c8609ac7": [["count", "plural", { "other": [["count"], "개 연결됨"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], "개 열림"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 연결됨"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], "개 열림"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "지켜보는 중: 검사가 끝나거나, 누군가 댓글을 달거나, 브랜치가 충돌하면 에이전트가 깨어납니다",
   "15a560968264b0ed": "열기",
   "a4e0e1e0bad3dcd8": "연결된 풀 리퀘스트 없음",
@@ -15121,7 +15238,15 @@
   "e05df18a60c4310e": "공유 정책",
   "1a242d5421628927": "구독한 간격이 도래한 후 백그라운드 작업 실행 여부를 제어합니다.",
   "77fdf9a4e5c0285d": "백그라운드에서 원격 브랜치 상태를 새로 고칩니다.",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "초" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "초"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "제공자 상태 확인 간격",
   "bae66b38e31db722": "제공자 사용 가능 여부, 버전, 인증 상태를 새로 고칩니다. 모델 카탈로그 업데이트는 제공자 업데이트 확인을 따릅니다.",
   "4105164e21ea3baf": "호스트 전원 모니터",
@@ -16575,6 +16700,7 @@
   "4ca899fc9f087a9e": "그룹",
   "a8719ef28bc70f35": "조건",
   "f6000f71c73b475d": "항상",
+  "589e994a3310f2f6": "Only on a phrase",
   "43f352fb68f0096a": "When 식",
   "9ccdc3db777ed5db": [["command"], " 단축키 편집: ", ["shortcut"]],
   "5cc061b32f25fe0a": "할당되지 않음",
@@ -16632,6 +16758,10 @@
   "1c1929d5704758d3": "연결된 환경",
   "612cd1682e2c6ea7": "이 서버 T3 홈의 workflows 폴더에 있는 파일로 여러 단계의 워크플로를 실행합니다. 명령 팔레트에서 엽니다. 꺼져 있는 동안에는 그 폴더의 어떤 것도 실행되지 않으며, 실행은 다시 켤 때까지 기다립니다.",
   "b43641ed4dc3539a": "워크플로",
+  "e2bb3b43072f2845": "Missing",
+  "86a99c2fdac34df7": "Manage",
+  "55e7c6972553ac73": " · In draft",
+  "99cbe165b333459f": "Draft shortcut",
   "1740c3938dd7faa9": "각 워크플로가 기록에 보관하는 건너뛴 실행 수입니다. 오래된 건너뛴 실행은 삭제되며, 무언가를 수행한 실행은 항상 보관됩니다.",
   "a8db80235fa5f820": "보관할 건너뛴 실행을 기본값으로 재설정",
   "b02798098387a77e": "보관할 건너뛴 실행",
@@ -16797,6 +16927,12 @@
   "ca272a649715dd4d": "보통",
   "796905c02c52d80b": "덜 자주",
   "830cff6cd71685a3": "수동만",
+  "a4627c1533e29c7d": "Priority",
+  "c8ff8df4b8ffb01b": "Trigger phrases, one per line",
+  "579c8eba67b9e51f": "Instructions added to the draft",
+  "e06340b174d89bb0": "Draft only. Provider files and approvals stay unchanged.",
+  "84fc1036293dd1e9": "Remove override",
+  "e7c5095532619ab5": "Suggested",
   "96fd7b15a8863857": [["environment"], " 우선"],
   "bf2c60bedab84daa": [["environment"], " 덜 자주"],
   "5013d99244264f02": [["environment"], " 수동만"],
@@ -18260,6 +18396,16 @@
   "ff16061e72d7207b": "기본 변경 사항 파일 상태 기본값으로 재설정",
   "2af9803f8d97f2e2": "접힘",
   "0f2f621b14cb9594": "펼침",
+  "972334b269bdd611": "Compact",
+  "a679e9cc9a055b00": "Skills & rules",
+  "61146a7452b88179": "New draft skill",
+  "b705b91bd96bec88": "Shortcut name",
+  "2507d6064f8966a5": "Create draft skill",
+  "7929f030d5ef0bef": "Hidden",
+  "e68198a69b408fb4": "Hide from menu",
+  "cd31ebcb15054d4a": "Label",
+  "9a8f6d3c03fb799c": "Rename command in T3",
+  "9841f4c7c8379d8a": "Selecting this name inserts the original provider command.",
   "04f0afcb696860e0": "패널 미리 열기 기본값으로 재설정",
   "d0f59e3bd18a620a": "200,000 토큰이 넘는 유휴 Claude 스레드를 압축할 시점입니다. 돌아온 뒤, 프롬프트 캐시가 만료되기 직전, 또는 압축 안 함 중에서 선택합니다. 각 Claude 제공자에서 재정의할 수 있습니다.",
   "c4187917b1a58a7f": "유휴 스레드 압축 기본값으로 재설정",
@@ -21060,6 +21206,8 @@
   "41f3328940bf1211": ["계정 ", ["initials"]],
   "21fbd82ecb2862c7": "요금제",
   "542b6cc324265cb6": "경유",
+  "1ab673a0ed313801": "Weekly limit",
+  "a945a6b908426a80": "Limit reached",
   "b542cf2e60ab1a0a": "남음",
   "d842db45f35ec58e": "초기화",
   "e686e0ac1986b577": "균등 속도",
@@ -21117,6 +21265,16 @@
       }
     }
   ],
+  "fa8b82a342f63f95": "Current",
+  "7b9fe31e8f42cba7": "Typical",
+  "bd5324bc98d86ec6": "Budget",
+  "f6337573fed0b99a": "To reset",
+  "a1145e6fe2e52312": [["amount"], "%/day"],
+  "b88cdfb15a9d8187": [["amount"], "%/h"],
+  "5d82e0e0e31f00f1": "How pace works · 14-day review",
+  "a57636c7cc54850c": "Current uses the last 15–35 minutes. Typical uses at least two hours of observed usage. Budget spreads what’s left until reset. A dash means there isn’t enough fresh data.",
+  "4118a0d4827ef812": "Correct calls about running out before reset, made about 30 minutes before an observed outcome. Timing error covers correctly predicted limits only.",
+  "52d1acaa6af318be": "Mean error",
   "982fab1ffc4881b4": [["label"], "(", ["shortcut"], ")"],
   "8b0f4fd2fc72dc41": [["start"], "~", ["end"]],
   "40093c0b46900f0d": "사용량 이동 경로",
@@ -22034,10 +22192,18 @@
   "a5f0bcfda41e0b8c": "읽기 다시 시작",
   "945aec5c9eb93728": "읽기 일시 정지",
   "da71f3e542e592d1": "읽기 준비 중",
-  "1651b2b4470b3502": "소리 내어 읽는 중",
   "ee5965c6551e270b": "현재 위치로 이동",
+  "3919e36f60a7fa08": "Drag to move player",
+  "5e03fe79644df084": "Exit click-to-read mode",
+  "996932ab4eac3945": "Click any paragraph to read",
+  "e567a09f8daabc18": "Previous paragraph",
+  "da11cf365e0b1fa0": "Next paragraph",
+  "9cd8bf45b3694241": ["~", ["wpm"], " wpm"],
+  "2c7831aecc4ecde1": "Decrease reading speed",
   "3156457de567e2e3": "소리 내어 읽기 속도",
+  "3ed85bd07c2a3bba": "Increase reading speed",
   "88e63f144acff25e": "읽기 중지",
+  "2ff63f873221029c": "Close read aloud",
   "912fdb97fe4427d7": "음성 생성 취소",
   "09b131a81b2a523b": "OpenRouter 로그인을 시작할 수 없습니다. 다시 시도하세요.",
   "02157f2744ed96c4": "OpenRouter가 이 로그인을 받아들이지 않았습니다. 다시 로그인하세요.",
@@ -22124,11 +22290,15 @@
   "19e2a9ff13a49122": "음성",
   "eebf4c72cea52c81": "비워 두면 제공자의 기본 음성을 사용합니다.",
   "3a00471c7a24c9ca": "기본값",
+  "7d41224493190960": "Open read aloud",
   "191adbb054026bc0": "소리 내어 읽기 음성",
   "97f5396b2104de65": "음성 검색",
+  "23a64441ac3d88d4": "Listen",
+  "20aded12f7897c63": "Click-to-read.",
+  "c415c961aca6247b": "Click any paragraph to listen from there.",
   "95392c8b9041ca83": "기본 음성",
   "b971c34c2a6001c1": "속도",
-  "b406fdff78ca6204": "재생 속도입니다.",
+  "ce080707de84ef20": "Playback speed from 0.5× to 4.5×.",
   "06159fe223ae0433": "코드 블록 건너뛰기",
   "8e581086faee8a75": "본문과 인라인 식별자는 읽고 코드 블록은 읽지 않습니다.",
   "a7ed9f047a895afc": "읽을 때 코드 블록 건너뛰기",
@@ -22380,8 +22550,24 @@
   "f98a3eced4876b0c": "취미와 생활",
   "99787fcc8906b220": "이모지",
   "9f218771174cc38d": "모노그램",
-  "d181b3bad4079daa": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건을 작성함"] }]],
-  "e7c9da1231bedb7a": [["count", "plural", { "other": ["T3 피드백 ", ["count"], "건 작성 시도"] }]],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 피드백 ", ["count"], "건을 작성함"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 피드백 ", ["count"], "건 작성 시도"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -22396,8 +22582,24 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [["count", "plural", { "other": ["T3 도구 ", ["count"], "회 검색함"] }]],
-  "8da6d26f2524bdc3": [["count", "plural", { "other": ["T3 도구 검색 ", ["count"], "회 시도"] }]],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 도구 ", ["count"], "회 검색함"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["T3 도구 검색 ", ["count"], "회 시도"]
+      }
+    ]
+  ],
   "0bbbf11cb77ddc50": [
     [
       "status",
@@ -22471,8 +22673,21 @@
   "a0a40e4f3b7652dd": [["label"], " 항목"],
   "6bfbb7478e35f0f6": "사전",
   "08af79b31299d04c": [
-    { "t": "span", "i": 2, "c": [{ "i": 3, "v": "v" }, "을(를) 통한 "] },
-    { "i": 1, "v": "v" }
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        {
+          "i": 3,
+          "v": "v"
+        },
+        "을(를) 통한 "
+      ]
+    },
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "1d39176684bf17b3": "스킬 지침을 삽입하지 못했습니다. 완전하고 읽을 수 있는 로컬 스킬 파일을 선택하세요.",
   "c626556267b04869": "받아쓰기 내용이 전송되지 않았습니다. 원래 초안에서 키를 안전하게 저장하거나 삭제한 후 다시 보내세요.",
@@ -22495,11 +22710,21 @@
     " 소유자 설정을 따릅니다."
   ],
   "a21254b9f28477f8": [["repository"], "에 대한 ", ["label"], " 계정"],
-  "ee6b90e6f14ca6b5": ["기본값(", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "기본값(",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "기본값",
   "9074ac3bf0bf490a": [
     "이 로그인이 더 이상 로그인되어 있지 않아 ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "은(는) 기본 계정을 사용합니다."
   ],
   "4e1b110c75783939": "재정의 해제",

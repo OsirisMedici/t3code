@@ -5896,6 +5896,9 @@
   "967d2af58c666135": "Auf einen Dialog im Vorschaubrowser antworten",
   "5d5780a305e11a0b": "Snapshot der Vorschauseite erstellen",
   "363ac2c20d8ab7c3": "Vorschaubrowser verwenden",
+  "dd789a9abdfd85a2": "Run a batch in the preview browser",
+  "2e58039131d7eb71": "List WebMCP tools in the preview browser",
+  "01f3fdbec6933aea": "Call a WebMCP tool in the preview browser",
   "2a2f509dc02395c0": "Im Vorschaubrowser klicken",
   "baed1a3d4278b6be": "Taste im Vorschaubrowser drücken",
   "a7bf7ffd893e5bb7": "Im Vorschaubrowser tippen",
@@ -7958,6 +7961,24 @@
   "9fc9c45ad6a9bd17": "Thread-Aktion nicht verfügbar",
   "c09ae2eda0c0bdb5": "Diese Verbindung kann einen oder mehrere der ausgewählten Threads nicht ändern.",
   "b80b9f86f2172c46": "Alle Projekte",
+  "8cb48ff09b70fdb5": "Could not save or load. Check the fields and reload the latest revision.",
+  "53e463f5183711ff": "Menu editor",
+  "6de6aca906c53ac0": ["Revision ", ["version"]],
+  "297f415036fbc412": "History",
+  "8da2cb2319c96a81": "Discard",
+  "88fe7d1bad5f1ce0": "Another edit landed. Discard to reload.",
+  "1677bdc6222c6811": "Menu unavailable. Keeping the last good version.",
+  "2e67722375b8f543": "Original defaults",
+  "38cff4f1fa314e4a": "Restore",
+  "effdb15e5e4112d8": "Quick bar",
+  "804c13ea63278c56": "Number of shortcuts",
+  "34a559000b0b8258": "Add shortcut",
+  "a998cecaec0bd1b5": "Automatic · add shortcut",
+  "b35f3e01cce70c76": "Reset",
+  "809387cca456d3c8": "Library",
+  "a8741f5db9d12e7a": "Grouped",
+  "03b37e217c7845b6": "Flat list",
+  "cee17057b794c79e": "Descriptions",
   "7f1ecb85ce32596b": "Branch konnte nicht kopiert werden",
   "373e4ba119612e4e": "Thread-ID konnte nicht kopiert werden",
   "98fc8937fe327596": "Der Thread-Titel darf nicht leer sein",
@@ -11070,6 +11091,8 @@
   "7ac4455553fe632a": "Weiter",
   "dbdefddd97dbdbac": "Thread verschieben",
   "2eb5dc55455e0d27": "(leere Antwort)",
+  "fbca04f7b07d78f0": "Pause paragraph",
+  "a0fe7ca85a86dc42": "Read aloud from this paragraph",
   "afe99176d9110617": "Ab dieser Antwort forken",
   "11fc20f20336b19a": "Auf diese Antwort antworten",
   "f6958f38dc87c712": "Ab dieser Antwort forken",
@@ -11511,6 +11534,24 @@
   "782f53e41d8cb118": "Vollzugriff",
   "6420d1b544e25bc0": "Befehle und Änderungen ohne Nachfrage erlauben.",
   "f3e628efe079a3fc": [["organization"], " beschränkt Threads auf ", ["mode"], "."],
+  "f3889d2f327cb96f": "Check open chats, show decisions and keep follow-ups in their original chats.",
+  "458575f0501b6a40": "Rank ten ways to improve a customer's whole job. Build only approved ideas.",
+  "68be65b8a49713b4": "Plan a feature or build it in Ocean. Verify the change before opening a PR.",
+  "3c7b7586aa74019c": "Reproduce the failure and add a regression check that proves the fix.",
+  "dc3b5699d14dcd50": "Review code, check risks or walk through the app visibly on request.",
+  "130292f5e807d464": "Compare layouts and show the result in Light mode on two screen sizes.",
+  "31dd8bc7713b311d": "Release approved work and verify it on the team's official app.",
+  "4d2a0eed76577029": "Start or resume a private Ocean sandbox for builds, tests and previews.",
+  "da604b0a6c990222": "Check client or team updates, review WhatsApp and draft replies for approval.",
+  "f1e285461b0b6dd5": "Plan eight Eden boards using buyer research and verified client examples.",
+  "45b0fdee093413ec": "Check T3 settings and connections or prepare a requested Nightly update.",
+  "b33a4be91fafcb5b": "Audit storage or check skill updates. Get approval before changing anything.",
+  "a4f2397437b5a6dc": "Draft a personal X post. Identify fork changes and credit the T3 team.",
+  "96df442c7987d440": "Keep the writer's meaning and cut vague claims, filler and jargon.",
+  "f80b31d45b12a680": "Review the selected teammate's messages and open items. Ask before follow-ups.",
+  "aed7dd18969eb3cb": "Review a chat, date range or checkpoint without advancing unread batches.",
+  "e100629d33097647": "Preview pack changes. Apply or publish only within a separate approval.",
+  "a1968124a81cda21": "Test what a change could break in other parts of the app.",
   "d7cb45af5c78b157": "Lokaler Checkout oder Worktree",
   "4a5b2fa42b4f00e5": "Branch und Pull Request",
   "aa3c0b142e86e0b7": "Änderungen",
@@ -12055,6 +12096,9 @@
   "830c0d59f168e295": "Vernetze deine Geräte. Veröffentliche diese Umgebung und verbinde die übrigen, alles an einem Ort.",
   "caaf2ca5395728f5": "Nicht mehr anzeigen",
   "fb4516dffeebe159": "Fertig",
+  "e87cab9e8af2e2c2": "Jump to current",
+  "978d4257c3d14a12": "Voice",
+  "c0a4841052a648d1": "Loading voices…",
   "a4461ecfdea68985": "In deinem Konto sind noch keine anderen Umgebungen veröffentlicht. Veröffentliche eine von einem anderen Gerät, dann erscheint sie hier.",
   "1a8f76b3aee18b3c": "Aktuelle Installation wird geprüft",
   "eff1b91c43c2b398": "Warte auf das Installationsprogramm",
@@ -12514,6 +12558,8 @@
   "2d65ecab1d4b2e9e": "Audiovorschau",
   "6b15826a94660c9d": "Vorlesen pausieren",
   "e8390228d598643b": "Vorlesen",
+  "7cf8efdbfe38b6ac": ["Change voice: ", ["voice"]],
+  "f5fcd5493cf06cbd": ["Read-aloud speed: ", ["speed"]],
   "db2ceba8607de735": "Die Vertonung konnte nicht abgespielt werden.",
   "23bbde5000dbfcac": ["Kapitel ", ["number"]],
   "2eadad21918d4f2e": "Vorheriges Kapitel",
@@ -12955,6 +13001,9 @@
   "d37430d49c7b81e2": "Zugewiesene Personen",
   "6c153c606975ca7d": "Zum Ändern zugewiesener Personen ist Triage-Zugriff auf diesen Tracker nötig.",
   "43fd78982dfdb01f": "Beschreibung",
+  "c2c2228283f4d3a3": "Group under",
+  "aba9d2a430a66a06": "Top level",
+  "4c0e7576fac85523": "Recommend",
   "5409427d66947407": "Beschreibung bearbeiten",
   "0b1272e86761a7d9": "_Keine Beschreibung angegeben._",
   "7a35b2050efbd057": ["Aktivität (", ["count"], ")"],
@@ -12981,6 +13030,28 @@
   ],
   "c6cd4fa0f73cfbee": "Beliebig",
   "74f2a3cac928b01b": "Alle anzeigen",
+  "cc61c0e08d01bcfe": "All",
+  "24c304e4d3456565": ["For ", ["project"]],
+  "4fbefb1c7c9b4642": [["count"], " skills"],
+  "edbf20fd9c940163": "Clear filters",
+  "28dfce9a2a4e2ba7": "After the last reply",
+  "926f1194ed57c39b": "For your draft",
+  "d09bd9f3042a5e63": "Project shortcuts",
+  "49e701709faf9c13": "Choose the skills you want to include.",
+  "ac99aeac5316749e": "Browse all skills",
+  "9199390014cb32c3": "Consider a second check before moving on.",
+  "567290bacecb34ad": "No additional matches. Check the library for other options.",
+  "4f4eb5fbca316a97": "Based on your draft, latest exchange and project. Already mentioned skills are excluded.",
+  "fc22fc9933dc34c2": "Used together more than once",
+  "9e1c87eaae8a9614": "Save workflow",
+  "9dd300d895fbea03": ["Saved for ", ["project"]],
+  "bd631e99679b1800": "Remove workflow",
+  "d0c29c9180799f56": "Start a workflow",
+  "462707b8d4336109": "Prompt only",
+  "104f8478911a6be7": ["Add ", ["count"], " to draft"],
+  "4639226f223a5537": "Add skills to draft",
+  "e533a69180a2b268": "Learn locally",
+  "00bf05f8d011afbc": "Clear history",
   "012b7628608bc604": "Keine passenden Projekte.",
   "af7eb4f9c7f0f575": "Filter",
   "08247dd39b0c85ff": "Zugewiesene Person",
@@ -13658,6 +13729,7 @@
   "a29ce759c3db9fc9": "Screenshot gespeichert",
   "a080811179b9fbee": "Aufnahme gespeichert",
   "fd70fd2901ce4695": "An Chat anhängen",
+  "18e5707fbb0bbd10": "Unable to copy screenshot",
   "f5c8b08a9b00899b": "Screenshot-Pfad kann nicht kopiert werden",
   "a46a40ee11ab130e": "Aufnahmepfad kann nicht kopiert werden",
   "409b7b3fddc75973": "Aufnahme kann nicht gestoppt werden",
@@ -13775,7 +13847,17 @@
   "ec4bf0bce12d6b9c": "Wird verknüpft...",
   "3e42814d5a07cf27": "Verknüpfen",
   "2fa87a620c5db1e0": "Pull Request verknüpfen",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " möchte mergen in ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " möchte mergen in ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Maintainer-Zugriff konnte nicht gespeichert werden",
   "0132728080519974": [
     [
@@ -13941,6 +14023,14 @@
   "21143872c444ccc5": "Artefakte konnten nicht geladen werden",
   "8a1f9bbe21d7c3c8": "Zurück",
   "5eb8c8980296dbfb": "Weiter",
+  "6ceaa00783d71a45": "Save routine",
+  "b88d605486bd682f": "Review selected skills",
+  "80eea8bf570080ab": "Review",
+  "64be9fc1e3bf6eec": "What am I missing?",
+  "ba02234297d480db": "Skills Copilot",
+  "88f70da7d4fba5c3": [["project"], " · ", ["count"], " available · Only adds to your draft"],
+  "d1535d01f262b73e": "No skills are available for this provider and workspace. Try a provider with skills enabled.",
+  "199e166198de25b9": "Find a skill or describe a task",
   "c317fa79a76d4963": "Quelltext",
   "552a619e54d5a384": "Keine Artefakte für diese Version",
   "92bb23bf0e906311": ["Dieser Branch ist nicht auf dem Stand von ", ["baseBranch"], "."],
@@ -15355,7 +15445,14 @@
   "90084d8fffa782d8": "Von dir verknüpft",
   "d7ed527e069220cf": "Aus diesem Thread erstellt",
   "8f6d43742110dd63": "Vom Agenten verknüpft",
-  "a3d03da7c8b9912e": ["verknüpft", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "verknüpft",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Im Stack gefunden",
   "edd5611a96a67013": "Verworfen",
   "3d6039f3e56f6448": "Warte auf Status des Hosts",
@@ -15384,10 +15481,24 @@
   "5f029a6440de2840": "Verknüpfte Elemente nicht verfügbar",
   "f4c3f09d10b451b3": "Die Umgebung des Threads ist nicht verfügbar.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " verknüpft"], "other": [["count"], " verknüpft"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " verknüpft"],
+        "other": [["count"], " verknüpft"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " offen"], "other": [["count"], " offen"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offen"],
+        "other": [["count"], " offen"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Beobachtet: Der Agent wird geweckt, wenn Checks fertig sind, jemand kommentiert oder der Branch Konflikte hat",
   "15a560968264b0ed": "Öffnen",
@@ -16087,7 +16198,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -17613,6 +17733,7 @@
   "4ca899fc9f087a9e": "Gruppe",
   "a8719ef28bc70f35": "Wenn",
   "f6000f71c73b475d": "Immer",
+  "589e994a3310f2f6": "Only on a phrase",
   "43f352fb68f0096a": "When-Ausdruck",
   "9ccdc3db777ed5db": ["Tastenkürzel für ", ["command"], " bearbeiten: ", ["shortcut"]],
   "5cc061b32f25fe0a": "Nicht zugewiesen",
@@ -17670,6 +17791,10 @@
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "612cd1682e2c6ea7": "Führe mehrstufige Workflows aus Dateien im Ordner workflows des T3-Home dieses Servers aus. Öffne sie über die Befehlspalette. Solange es aus ist, läuft nichts aus diesem Ordner; Läufe warten, bis es wieder an ist.",
   "b43641ed4dc3539a": "Workflows",
+  "e2bb3b43072f2845": "Missing",
+  "86a99c2fdac34df7": "Manage",
+  "55e7c6972553ac73": " · In draft",
+  "99cbe165b333459f": "Draft shortcut",
   "1740c3938dd7faa9": "Wie viele übersprungene Läufe jeder Workflow in seinem Verlauf behält. Ältere übersprungene Läufe werden gelöscht; Läufe, die etwas getan haben, bleiben immer erhalten.",
   "a8db80235fa5f820": "Behaltene übersprungene Läufe auf Standard zurücksetzen",
   "b02798098387a77e": "Behaltene übersprungene Läufe",
@@ -17840,6 +17965,12 @@
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Seltener",
   "830cff6cd71685a3": "Nur manuell",
+  "a4627c1533e29c7d": "Priority",
+  "c8ff8df4b8ffb01b": "Trigger phrases, one per line",
+  "579c8eba67b9e51f": "Instructions added to the draft",
+  "e06340b174d89bb0": "Draft only. Provider files and approvals stay unchanged.",
+  "84fc1036293dd1e9": "Remove override",
+  "e7c5095532619ab5": "Suggested",
   "96fd7b15a8863857": [["environment"], " bevorzugen"],
   "bf2c60bedab84daa": [["environment"], " seltener"],
   "5013d99244264f02": [["environment"], " nur manuell"],
@@ -19335,6 +19466,16 @@
   "ff16061e72d7207b": "Standardzustand von Diff-Dateien auf Standard zurücksetzen",
   "2af9803f8d97f2e2": "Eingeklappt",
   "0f2f621b14cb9594": "Ausgeklappt",
+  "972334b269bdd611": "Compact",
+  "a679e9cc9a055b00": "Skills & rules",
+  "61146a7452b88179": "New draft skill",
+  "b705b91bd96bec88": "Shortcut name",
+  "2507d6064f8966a5": "Create draft skill",
+  "7929f030d5ef0bef": "Hidden",
+  "e68198a69b408fb4": "Hide from menu",
+  "cd31ebcb15054d4a": "Label",
+  "9a8f6d3c03fb799c": "Rename command in T3",
+  "9841f4c7c8379d8a": "Selecting this name inserts the original provider command.",
   "04f0afcb696860e0": "Proaktive Panels auf Standard zurücksetzen",
   "d0f59e3bd18a620a": "Wann ein inaktiver Claude-Thread über 200.000 Tokens komprimiert wird: nach deiner Rückkehr, kurz bevor sein Prompt-Cache abläuft, oder nie. Jeder Claude-Anbieter kann das überschreiben.",
   "c4187917b1a58a7f": "Inaktive Threads komprimieren auf Standard zurücksetzen",
@@ -22259,6 +22400,8 @@
   "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Tarif",
   "542b6cc324265cb6": "Über",
+  "1ab673a0ed313801": "Weekly limit",
+  "a945a6b908426a80": "Limit reached",
   "b542cf2e60ab1a0a": "Übrig",
   "d842db45f35ec58e": "Zurücksetzung",
   "e686e0ac1986b577": "Gleichmäßiges Tempo",
@@ -22325,6 +22468,16 @@
       }
     }
   ],
+  "fa8b82a342f63f95": "Current",
+  "7b9fe31e8f42cba7": "Typical",
+  "bd5324bc98d86ec6": "Budget",
+  "f6337573fed0b99a": "To reset",
+  "a1145e6fe2e52312": [["amount"], "%/day"],
+  "b88cdfb15a9d8187": [["amount"], "%/h"],
+  "5d82e0e0e31f00f1": "How pace works · 14-day review",
+  "a57636c7cc54850c": "Current uses the last 15–35 minutes. Typical uses at least two hours of observed usage. Budget spreads what’s left until reset. A dash means there isn’t enough fresh data.",
+  "4118a0d4827ef812": "Correct calls about running out before reset, made about 30 minutes before an observed outcome. Timing error covers correctly predicted limits only.",
+  "52d1acaa6af318be": "Mean error",
   "982fab1ffc4881b4": [["label"], " (", ["shortcut"], ")"],
   "8b0f4fd2fc72dc41": [["start"], " bis ", ["end"]],
   "40093c0b46900f0d": "Navigationspfad der Nutzung",
@@ -23304,10 +23457,18 @@
   "a5f0bcfda41e0b8c": "Vorlesen fortsetzen",
   "945aec5c9eb93728": "Vorlesen pausieren",
   "da71f3e542e592d1": "Vorlesen wird vorbereitet",
-  "1651b2b4470b3502": "Wird vorgelesen",
   "ee5965c6551e270b": "Zur aktuellen Stelle",
+  "3919e36f60a7fa08": "Drag to move player",
+  "5e03fe79644df084": "Exit click-to-read mode",
+  "996932ab4eac3945": "Click any paragraph to read",
+  "e567a09f8daabc18": "Previous paragraph",
+  "da11cf365e0b1fa0": "Next paragraph",
+  "9cd8bf45b3694241": ["~", ["wpm"], " wpm"],
+  "2c7831aecc4ecde1": "Decrease reading speed",
   "3156457de567e2e3": "Vorlesegeschwindigkeit",
+  "3ed85bd07c2a3bba": "Increase reading speed",
   "88e63f144acff25e": "Vorlesen beenden",
+  "2ff63f873221029c": "Close read aloud",
   "912fdb97fe4427d7": "Sprachausgabe abbrechen",
   "09b131a81b2a523b": "Die Anmeldung bei OpenRouter konnte nicht gestartet werden. Versuche es erneut.",
   "02157f2744ed96c4": "OpenRouter hat diese Anmeldung nicht akzeptiert. Melde dich erneut an.",
@@ -23399,11 +23560,15 @@
   "19e2a9ff13a49122": "Stimme",
   "eebf4c72cea52c81": "Ohne Angabe wird die Standardstimme des Anbieters verwendet.",
   "3a00471c7a24c9ca": "Standard",
+  "7d41224493190960": "Open read aloud",
   "191adbb054026bc0": "Vorlese-Stimme",
   "97f5396b2104de65": "Stimmen suchen",
+  "23a64441ac3d88d4": "Listen",
+  "20aded12f7897c63": "Click-to-read.",
+  "c415c961aca6247b": "Click any paragraph to listen from there.",
   "95392c8b9041ca83": "Standardstimme",
   "b971c34c2a6001c1": "Geschwindigkeit",
-  "b406fdff78ca6204": "Wiedergabegeschwindigkeit.",
+  "ce080707de84ef20": "Playback speed from 0.5× to 4.5×.",
   "06159fe223ae0433": "Codeblöcke überspringen",
   "8e581086faee8a75": "Liest Fließtext und Inline-Bezeichner, ohne Codeblöcke vorzulesen.",
   "a7ed9f047a895afc": "Codeblöcke beim Vorlesen überspringen",
@@ -23796,8 +23961,21 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
@@ -23821,11 +23999,21 @@
     " in den Versionskontrolle-Einstellungen."
   ],
   "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " das Standardkonto."
   ],
   "4e1b110c75783939": "Überschreibung entfernen",

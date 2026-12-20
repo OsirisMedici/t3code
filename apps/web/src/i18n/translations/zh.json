@@ -5291,6 +5291,9 @@
   "967d2af58c666135": "响应预览浏览器对话框",
   "5d5780a305e11a0b": "为预览页面拍摄快照",
   "363ac2c20d8ab7c3": "使用预览浏览器",
+  "dd789a9abdfd85a2": "Run a batch in the preview browser",
+  "2e58039131d7eb71": "List WebMCP tools in the preview browser",
+  "01f3fdbec6933aea": "Call a WebMCP tool in the preview browser",
   "2a2f509dc02395c0": "在预览浏览器中点击",
   "baed1a3d4278b6be": "在预览浏览器中按键",
   "a7bf7ffd893e5bb7": "在预览浏览器中输入",
@@ -7237,6 +7240,24 @@
   "9fc9c45ad6a9bd17": "无法执行会话操作",
   "c09ae2eda0c0bdb5": "此连接无法修改选中的部分会话。",
   "b80b9f86f2172c46": "所有项目",
+  "8cb48ff09b70fdb5": "Could not save or load. Check the fields and reload the latest revision.",
+  "53e463f5183711ff": "Menu editor",
+  "6de6aca906c53ac0": ["Revision ", ["version"]],
+  "297f415036fbc412": "History",
+  "8da2cb2319c96a81": "Discard",
+  "88fe7d1bad5f1ce0": "Another edit landed. Discard to reload.",
+  "1677bdc6222c6811": "Menu unavailable. Keeping the last good version.",
+  "2e67722375b8f543": "Original defaults",
+  "38cff4f1fa314e4a": "Restore",
+  "effdb15e5e4112d8": "Quick bar",
+  "804c13ea63278c56": "Number of shortcuts",
+  "34a559000b0b8258": "Add shortcut",
+  "a998cecaec0bd1b5": "Automatic · add shortcut",
+  "b35f3e01cce70c76": "Reset",
+  "809387cca456d3c8": "Library",
+  "a8741f5db9d12e7a": "Grouped",
+  "03b37e217c7845b6": "Flat list",
+  "cee17057b794c79e": "Descriptions",
   "7f1ecb85ce32596b": "复制分支名失败",
   "373e4ba119612e4e": "复制会话 ID 失败",
   "98fc8937fe327596": "会话标题不能为空",
@@ -7672,7 +7693,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ]
       }
@@ -10074,6 +10099,8 @@
   "7ac4455553fe632a": "继续",
   "dbdefddd97dbdbac": "移动会话",
   "2eb5dc55455e0d27": "（空响应）",
+  "fbca04f7b07d78f0": "Pause paragraph",
+  "a0fe7ca85a86dc42": "Read aloud from this paragraph",
   "afe99176d9110617": "从这条回复分叉",
   "11fc20f20336b19a": "回复这条回答",
   "f6958f38dc87c712": "从这条回复分叉",
@@ -10495,6 +10522,24 @@
   "782f53e41d8cb118": "完全访问",
   "6420d1b544e25bc0": "允许执行命令和编辑，无需确认。",
   "f3e628efe079a3fc": [["organization"], " 将会话权限限制为 ", ["mode"], "。"],
+  "f3889d2f327cb96f": "Check open chats, show decisions and keep follow-ups in their original chats.",
+  "458575f0501b6a40": "Rank ten ways to improve a customer's whole job. Build only approved ideas.",
+  "68be65b8a49713b4": "Plan a feature or build it in Ocean. Verify the change before opening a PR.",
+  "3c7b7586aa74019c": "Reproduce the failure and add a regression check that proves the fix.",
+  "dc3b5699d14dcd50": "Review code, check risks or walk through the app visibly on request.",
+  "130292f5e807d464": "Compare layouts and show the result in Light mode on two screen sizes.",
+  "31dd8bc7713b311d": "Release approved work and verify it on the team's official app.",
+  "4d2a0eed76577029": "Start or resume a private Ocean sandbox for builds, tests and previews.",
+  "da604b0a6c990222": "Check client or team updates, review WhatsApp and draft replies for approval.",
+  "f1e285461b0b6dd5": "Plan eight Eden boards using buyer research and verified client examples.",
+  "45b0fdee093413ec": "Check T3 settings and connections or prepare a requested Nightly update.",
+  "b33a4be91fafcb5b": "Audit storage or check skill updates. Get approval before changing anything.",
+  "a4f2397437b5a6dc": "Draft a personal X post. Identify fork changes and credit the T3 team.",
+  "96df442c7987d440": "Keep the writer's meaning and cut vague claims, filler and jargon.",
+  "f80b31d45b12a680": "Review the selected teammate's messages and open items. Ask before follow-ups.",
+  "aed7dd18969eb3cb": "Review a chat, date range or checkpoint without advancing unread batches.",
+  "e100629d33097647": "Preview pack changes. Apply or publish only within a separate approval.",
+  "a1968124a81cda21": "Test what a change could break in other parts of the app.",
   "d7cb45af5c78b157": "本地检出或工作树",
   "4a5b2fa42b4f00e5": "分支与 PR",
   "aa3c0b142e86e0b7": "更改",
@@ -10998,6 +11043,9 @@
   "830c0d59f168e295": "把你的设备连成一张网：在这里发布此环境，并连接其他设备。",
   "caaf2ca5395728f5": "不再显示",
   "fb4516dffeebe159": "完成",
+  "e87cab9e8af2e2c2": "Jump to current",
+  "978d4257c3d14a12": "Voice",
+  "c0a4841052a648d1": "Loading voices…",
   "a4461ecfdea68985": "你的账户中还没有其他已发布的环境。在其他设备上发布后，它会显示在这里。",
   "1a8f76b3aee18b3c": "正在检查当前安装",
   "eff1b91c43c2b398": "正在等待安装程序",
@@ -11433,6 +11481,8 @@
   "2d65ecab1d4b2e9e": "音频预览",
   "6b15826a94660c9d": "暂停朗读",
   "e8390228d598643b": "朗读",
+  "7cf8efdbfe38b6ac": ["Change voice: ", ["voice"]],
+  "f5fcd5493cf06cbd": ["Read-aloud speed: ", ["speed"]],
   "db2ceba8607de735": "无法播放朗读音频。",
   "23bbde5000dbfcac": ["章节 ", ["number"]],
   "2eadad21918d4f2e": "上一章",
@@ -11859,6 +11909,9 @@
   "d37430d49c7b81e2": "受理人",
   "6c153c606975ca7d": "更改受理人需要此跟踪器的分类权限。",
   "43fd78982dfdb01f": "描述",
+  "c2c2228283f4d3a3": "Group under",
+  "aba9d2a430a66a06": "Top level",
+  "4c0e7576fac85523": "Recommend",
   "5409427d66947407": "编辑描述",
   "0b1272e86761a7d9": "_未提供描述。_",
   "7a35b2050efbd057": ["活动（", ["count"], "）"],
@@ -11884,6 +11937,28 @@
   ],
   "c6cd4fa0f73cfbee": "任何人",
   "74f2a3cac928b01b": "全部显示",
+  "cc61c0e08d01bcfe": "All",
+  "24c304e4d3456565": ["For ", ["project"]],
+  "4fbefb1c7c9b4642": [["count"], " skills"],
+  "edbf20fd9c940163": "Clear filters",
+  "28dfce9a2a4e2ba7": "After the last reply",
+  "926f1194ed57c39b": "For your draft",
+  "d09bd9f3042a5e63": "Project shortcuts",
+  "49e701709faf9c13": "Choose the skills you want to include.",
+  "ac99aeac5316749e": "Browse all skills",
+  "9199390014cb32c3": "Consider a second check before moving on.",
+  "567290bacecb34ad": "No additional matches. Check the library for other options.",
+  "4f4eb5fbca316a97": "Based on your draft, latest exchange and project. Already mentioned skills are excluded.",
+  "fc22fc9933dc34c2": "Used together more than once",
+  "9e1c87eaae8a9614": "Save workflow",
+  "9dd300d895fbea03": ["Saved for ", ["project"]],
+  "bd631e99679b1800": "Remove workflow",
+  "d0c29c9180799f56": "Start a workflow",
+  "462707b8d4336109": "Prompt only",
+  "104f8478911a6be7": ["Add ", ["count"], " to draft"],
+  "4639226f223a5537": "Add skills to draft",
+  "e533a69180a2b268": "Learn locally",
+  "00bf05f8d011afbc": "Clear history",
   "012b7628608bc604": "没有匹配的项目。",
   "af7eb4f9c7f0f575": "筛选条件",
   "08247dd39b0c85ff": "受理人",
@@ -12513,6 +12588,7 @@
   "a29ce759c3db9fc9": "截图已保存",
   "a080811179b9fbee": "录制已保存",
   "fd70fd2901ce4695": "附加到聊天",
+  "18e5707fbb0bbd10": "Unable to copy screenshot",
   "f5c8b08a9b00899b": "无法复制截图路径",
   "a46a40ee11ab130e": "无法复制录制文件路径",
   "409b7b3fddc75973": "无法停止录制",
@@ -12617,7 +12693,17 @@
   "ec4bf0bce12d6b9c": "正在关联…",
   "3e42814d5a07cf27": "关联",
   "2fa87a620c5db1e0": "关联 PR",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " 想要合并到 ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 想要合并到 ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "无法保存维护者权限",
   "0132728080519974": [
     "复制 ",
@@ -12799,6 +12885,14 @@
   "21143872c444ccc5": "无法加载构件",
   "8a1f9bbe21d7c3c8": "上一页",
   "5eb8c8980296dbfb": "下一页",
+  "6ceaa00783d71a45": "Save routine",
+  "b88d605486bd682f": "Review selected skills",
+  "80eea8bf570080ab": "Review",
+  "64be9fc1e3bf6eec": "What am I missing?",
+  "ba02234297d480db": "Skills Copilot",
+  "88f70da7d4fba5c3": [["project"], " · ", ["count"], " available · Only adds to your draft"],
+  "d1535d01f262b73e": "No skills are available for this provider and workspace. Try a provider with skills enabled.",
+  "199e166198de25b9": "Find a skill or describe a task",
   "c317fa79a76d4963": "源代码",
   "552a619e54d5a384": "此版本没有构件",
   "92bb23bf0e906311": ["此分支落后于 ", ["baseBranch"], "。"],
@@ -14173,7 +14267,14 @@
   "90084d8fffa782d8": "由你关联",
   "d7ed527e069220cf": "从本会话创建",
   "8f6d43742110dd63": "由智能体关联",
-  "a3d03da7c8b9912e": ["关联于", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "关联于",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "在堆叠中发现",
   "edd5611a96a67013": "已忽略",
   "3d6039f3e56f6448": "等待托管平台状态",
@@ -14199,8 +14300,24 @@
   "4b45e056cfaefaf6": "从会话中忽略",
   "5f029a6440de2840": "已关联项不可用",
   "f4c3f09d10b451b3": "此会话的环境不可用。",
-  "d2645d42c8609ac7": [["count", "plural", { "other": ["已关联 ", ["count"], " 个"] }]],
-  "5b244ccb8a5d771e": [["count", "plural", { "other": [["count"], " 个开放"] }]],
+  "d2645d42c8609ac7": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已关联 ", ["count"], " 个"]
+      }
+    ]
+  ],
+  "5b244ccb8a5d771e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " 个开放"]
+      }
+    ]
+  ],
   "106c1bf3308a8c33": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒",
   "15a560968264b0ed": "打开",
   "a4e0e1e0bad3dcd8": "没有已关联的 PR",
@@ -14844,7 +14961,15 @@
   "e05df18a60c4310e": "共享策略",
   "1a242d5421628927": "控制后台任务达到设定间隔后是否允许运行。",
   "77fdf9a4e5c0285d": "在后台刷新远程分支状态。",
-  "f611fca39aa67e8f": [["count", "plural", { "other": "秒" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "other": "秒"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "提供方状态检查间隔",
   "bae66b38e31db722": "刷新提供方的可用状态、版本和认证状态。模型目录是否更新取决于“提供方更新检查”设置。",
   "4105164e21ea3baf": "主机电源监测",
@@ -16278,6 +16403,7 @@
   "4ca899fc9f087a9e": "条件组",
   "a8719ef28bc70f35": "生效条件",
   "f6000f71c73b475d": "始终",
+  "589e994a3310f2f6": "Only on a phrase",
   "43f352fb68f0096a": "生效条件表达式",
   "9ccdc3db777ed5db": ["编辑 ", ["command"], " 的快捷键：", ["shortcut"]],
   "5cc061b32f25fe0a": "未分配",
@@ -16335,6 +16461,10 @@
   "1c1929d5704758d3": "关联环境",
   "612cd1682e2c6ea7": "从此服务器 T3 主目录下 workflows 文件夹中的文件运行多步骤工作流。可从命令面板打开。关闭期间，该文件夹中的内容都不会运行；运行会等到重新开启后继续。",
   "b43641ed4dc3539a": "工作流",
+  "e2bb3b43072f2845": "Missing",
+  "86a99c2fdac34df7": "Manage",
+  "55e7c6972553ac73": " · In draft",
+  "99cbe165b333459f": "Draft shortcut",
   "1740c3938dd7faa9": "每个工作流在历史中保留的已跳过运行数量。较早的已跳过运行会被删除；执行过操作的运行始终保留。",
   "a8db80235fa5f820": "将保留的已跳过运行数重置为默认值",
   "b02798098387a77e": "保留的已跳过运行",
@@ -16493,6 +16623,12 @@
   "ca272a649715dd4d": "普通",
   "796905c02c52d80b": "较少使用",
   "830cff6cd71685a3": "仅手动",
+  "a4627c1533e29c7d": "Priority",
+  "c8ff8df4b8ffb01b": "Trigger phrases, one per line",
+  "579c8eba67b9e51f": "Instructions added to the draft",
+  "e06340b174d89bb0": "Draft only. Provider files and approvals stay unchanged.",
+  "84fc1036293dd1e9": "Remove override",
+  "e7c5095532619ab5": "Suggested",
   "96fd7b15a8863857": [["environment"], " 优先"],
   "bf2c60bedab84daa": [["environment"], " 较少"],
   "5013d99244264f02": [["environment"], " 仅手动"],
@@ -17947,6 +18083,16 @@
   "ff16061e72d7207b": "重置默认差异文件状态为默认值",
   "2af9803f8d97f2e2": "折叠",
   "0f2f621b14cb9594": "展开",
+  "972334b269bdd611": "Compact",
+  "a679e9cc9a055b00": "Skills & rules",
+  "61146a7452b88179": "New draft skill",
+  "b705b91bd96bec88": "Shortcut name",
+  "2507d6064f8966a5": "Create draft skill",
+  "7929f030d5ef0bef": "Hidden",
+  "e68198a69b408fb4": "Hide from menu",
+  "cd31ebcb15054d4a": "Label",
+  "9a8f6d3c03fb799c": "Rename command in T3",
+  "9841f4c7c8379d8a": "Selecting this name inserts the original provider command.",
   "04f0afcb696860e0": "重置主动面板为默认值",
   "d0f59e3bd18a620a": "空闲且超过 200,000 token 的 Claude 会话何时压缩：在你回来后、提示缓存即将过期前，或从不压缩。每个 Claude 提供方都可以单独覆盖此设置。",
   "c4187917b1a58a7f": "重置压缩空闲会话为默认值",
@@ -20686,6 +20832,8 @@
   "41f3328940bf1211": ["账户 ", ["initials"]],
   "21fbd82ecb2862c7": "套餐",
   "542b6cc324265cb6": "来源",
+  "1ab673a0ed313801": "Weekly limit",
+  "a945a6b908426a80": "Limit reached",
   "b542cf2e60ab1a0a": "剩余",
   "d842db45f35ec58e": "重置时间",
   "e686e0ac1986b577": "匀速进度",
@@ -20743,6 +20891,16 @@
       }
     }
   ],
+  "fa8b82a342f63f95": "Current",
+  "7b9fe31e8f42cba7": "Typical",
+  "bd5324bc98d86ec6": "Budget",
+  "f6337573fed0b99a": "To reset",
+  "a1145e6fe2e52312": [["amount"], "%/day"],
+  "b88cdfb15a9d8187": [["amount"], "%/h"],
+  "5d82e0e0e31f00f1": "How pace works · 14-day review",
+  "a57636c7cc54850c": "Current uses the last 15–35 minutes. Typical uses at least two hours of observed usage. Budget spreads what’s left until reset. A dash means there isn’t enough fresh data.",
+  "4118a0d4827ef812": "Correct calls about running out before reset, made about 30 minutes before an observed outcome. Timing error covers correctly predicted limits only.",
+  "52d1acaa6af318be": "Mean error",
   "982fab1ffc4881b4": [["label"], "（", ["shortcut"], "）"],
   "8b0f4fd2fc72dc41": [["start"], " 至 ", ["end"]],
   "40093c0b46900f0d": "用量导航",
@@ -21652,10 +21810,18 @@
   "a5f0bcfda41e0b8c": "继续朗读",
   "945aec5c9eb93728": "暂停朗读",
   "da71f3e542e592d1": "正在准备朗读",
-  "1651b2b4470b3502": "正在朗读",
   "ee5965c6551e270b": "跳到当前位置",
+  "3919e36f60a7fa08": "Drag to move player",
+  "5e03fe79644df084": "Exit click-to-read mode",
+  "996932ab4eac3945": "Click any paragraph to read",
+  "e567a09f8daabc18": "Previous paragraph",
+  "da11cf365e0b1fa0": "Next paragraph",
+  "9cd8bf45b3694241": ["~", ["wpm"], " wpm"],
+  "2c7831aecc4ecde1": "Decrease reading speed",
   "3156457de567e2e3": "朗读语速",
+  "3ed85bd07c2a3bba": "Increase reading speed",
   "88e63f144acff25e": "停止朗读",
+  "2ff63f873221029c": "Close read aloud",
   "912fdb97fe4427d7": "取消语音生成",
   "09b131a81b2a523b": "无法开始使用 OpenRouter 登录。请重试。",
   "02157f2744ed96c4": "OpenRouter 未接受此次登录。请重新登录。",
@@ -21738,11 +21904,15 @@
   "19e2a9ff13a49122": "语音",
   "eebf4c72cea52c81": "留空则使用提供方的默认声音。",
   "3a00471c7a24c9ca": "默认",
+  "7d41224493190960": "Open read aloud",
   "191adbb054026bc0": "朗读声音",
   "97f5396b2104de65": "搜索声音",
+  "23a64441ac3d88d4": "Listen",
+  "20aded12f7897c63": "Click-to-read.",
+  "c415c961aca6247b": "Click any paragraph to listen from there.",
   "95392c8b9041ca83": "默认声音",
   "b971c34c2a6001c1": "语速",
-  "b406fdff78ca6204": "播放速度。",
+  "ce080707de84ef20": "Playback speed from 0.5× to 4.5×.",
   "06159fe223ae0433": "跳过代码块",
   "8e581086faee8a75": "朗读正文和行内标识符，不朗读代码块。",
   "a7ed9f047a895afc": "朗读时跳过代码块",
@@ -21997,8 +22167,24 @@
   "f98a3eced4876b0c": "娱乐与生活",
   "99787fcc8906b220": "表情",
   "9f218771174cc38d": "字母图标",
-  "d181b3bad4079daa": [["count", "plural", { "other": ["已撰写 ", ["count"], " 份 T3 反馈"] }]],
-  "e7c9da1231bedb7a": [["count", "plural", { "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"] }]],
+  "d181b3bad4079daa": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
+  "e7c9da1231bedb7a": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试撰写 ", ["count"], " 份 T3 反馈"]
+      }
+    ]
+  ],
   "99d5c1ebf7b55fa5": [
     [
       "status",
@@ -22013,8 +22199,24 @@
       }
     ]
   ],
-  "7691b8f075264bbf": [["count", "plural", { "other": ["已搜索 T3 工具 ", ["count"], " 次"] }]],
-  "8da6d26f2524bdc3": [["count", "plural", { "other": ["尝试搜索 T3 工具 ", ["count"], " 次"] }]],
+  "7691b8f075264bbf": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "8da6d26f2524bdc3": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试搜索 T3 工具 ", ["count"], " 次"]
+      }
+    ]
+  ],
   "0bbbf11cb77ddc50": [
     [
       "status",
@@ -22088,8 +22290,22 @@
   "a0a40e4f3b7652dd": [["label"], "条目"],
   "6bfbb7478e35f0f6": "词典",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": ["（经由 ", { "i": 3, "v": "v" }, "）"] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        "（经由 ",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        "）"
+      ]
+    }
   ],
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "c626556267b04869": "听写内容未发送。请先安全保存或移除原草稿中的密钥，然后重新发送。",
@@ -22113,9 +22329,23 @@
     " 所有者的设置。"
   ],
   "a21254b9f28477f8": [["repository"], " 使用的 ", ["label"], " 账户"],
-  "ee6b90e6f14ca6b5": ["默认（", { "t": "RedactedLogin", "i": 1 }, "）"],
+  "ee6b90e6f14ca6b5": [
+    "默认（",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    "）"
+  ],
   "affaa9baf4210546": "默认",
-  "9074ac3bf0bf490a": ["此登录账户已不再登录，因此 ", { "i": 1, "v": "v" }, " 使用默认账户。"],
+  "9074ac3bf0bf490a": [
+    "此登录账户已不再登录，因此 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 使用默认账户。"
+  ],
   "4e1b110c75783939": "清除覆盖",
   "8c55d525001ecbb6": "仓库所有者",
   "4e15e440ba9dc3f5": "仓库",

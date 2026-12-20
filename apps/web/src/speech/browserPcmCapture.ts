@@ -211,26 +211,15 @@ export function createBrowserPcmCapture(
         node.connect(context.destination);
         await awaitWithAbort(context.resume(), captureSignal, CAPTURE_SETUP_TIMEOUT_MS);
         captureSignal.throwIfAborted();
-        // Registered after resume so only a context that later leaves "running" is handled;
-        // try auto-resuming suspended/interrupted capture first, and report failure if it stays stopped.
+        // Registered after resume so only a context that later leaves "running" is reported;
+        // the identity check skips the "closed" change from our own cleanup.
         const onContextStateChange = () => {
           if (audioContext !== context || captureSignal.aborted || context.state === "running") {
             return;
           }
-          const failProcessing = () => {
-            if (audioContext !== context || captureSignal.aborted || context.state === "running") {
-              return;
-            }
-            const error = translatableError(msg("Microphone processing failed."));
-            stopped?.reject(error);
-            input.onError({ ...messageFromError(error), code: "microphone-failed" });
-          };
-          const state = context.state as string;
-          if (state === "suspended" || state === "interrupted") {
-            void context.resume().then(failProcessing, failProcessing);
-            return;
-          }
-          failProcessing();
+          const error = translatableError(msg("Microphone processing failed."));
+          stopped?.reject(error);
+          input.onError({ ...messageFromError(error), code: "microphone-failed" });
         };
         context.addEventListener?.("statechange", onContextStateChange);
         removeContextStateListener = () =>

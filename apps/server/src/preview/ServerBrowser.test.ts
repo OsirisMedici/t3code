@@ -4348,7 +4348,7 @@ it.live("executes preview_batch and webmcp end-to-end with ownership guards in r
       expect(listed.tools.map((t) => t.name)).toEqual(["ping"]);
 
       const blockedBatch = yield* broker
-        .invoke({
+        .invoke<void>({
           scope,
           tabId,
           operation: "batch",
@@ -4361,7 +4361,7 @@ it.live("executes preview_batch and webmcp end-to-end with ownership guards in r
       });
 
       const blockedCall = yield* broker
-        .invoke({
+        .invoke<void>({
           scope,
           tabId,
           operation: "webmcpCall",

@@ -711,8 +711,8 @@ export function createReadAloudController(
       );
       const from = speech.sources.slice(spokenAt).find((source) => source >= 0);
       return from === undefined
-        ? start(current.id, current.markdown, reading.settings, undefined, false, true)
-        : start(current.id, current.markdown, reading.settings, from, true, true);
+        ? start(current.id, current.markdown, reading.settings, undefined, false, spokenAt)
+        : start(current.id, current.markdown, reading.settings, from, true, spokenAt);
     },
     /** How loud the reply being read is, from 0 to 1, while it plays. */
     subscribeLevel(listener: (level: number) => void) {

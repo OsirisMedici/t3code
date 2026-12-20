@@ -101,7 +101,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 
-const NATIVE_PROMPT_SUGGESTION_DRIVERS = new Set<ProviderDriverKind>(["claudeAgent", "codex"]);
+const NATIVE_PROMPT_SUGGESTION_DRIVERS = new Set<string>(["claudeAgent", "codex", "pi"]);
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.

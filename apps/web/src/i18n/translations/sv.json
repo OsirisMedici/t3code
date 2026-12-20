@@ -5806,6 +5806,9 @@
   "967d2af58c666135": "Svara på en dialog i förhandsvisningswebbläsaren",
   "5d5780a305e11a0b": "Ta en ögonblicksbild av förhandsvisningssidan",
   "363ac2c20d8ab7c3": "Använd förhandsvisningswebbläsaren",
+  "dd789a9abdfd85a2": "Run a batch in the preview browser",
+  "2e58039131d7eb71": "List WebMCP tools in the preview browser",
+  "01f3fdbec6933aea": "Call a WebMCP tool in the preview browser",
   "2a2f509dc02395c0": "Klicka i förhandsvisningswebbläsaren",
   "baed1a3d4278b6be": "Tryck på en tangent i förhandsvisningswebbläsaren",
   "a7bf7ffd893e5bb7": "Skriv i förhandsvisningswebbläsaren",
@@ -7834,6 +7837,24 @@
   "9fc9c45ad6a9bd17": "Trådåtgärden är inte tillgänglig",
   "c09ae2eda0c0bdb5": "Den här anslutningen kan inte ändra en eller flera av de valda trådarna.",
   "b80b9f86f2172c46": "Alla projekt",
+  "8cb48ff09b70fdb5": "Could not save or load. Check the fields and reload the latest revision.",
+  "53e463f5183711ff": "Menu editor",
+  "6de6aca906c53ac0": ["Revision ", ["version"]],
+  "297f415036fbc412": "History",
+  "8da2cb2319c96a81": "Discard",
+  "88fe7d1bad5f1ce0": "Another edit landed. Discard to reload.",
+  "1677bdc6222c6811": "Menu unavailable. Keeping the last good version.",
+  "2e67722375b8f543": "Original defaults",
+  "38cff4f1fa314e4a": "Restore",
+  "effdb15e5e4112d8": "Quick bar",
+  "804c13ea63278c56": "Number of shortcuts",
+  "34a559000b0b8258": "Add shortcut",
+  "a998cecaec0bd1b5": "Automatic · add shortcut",
+  "b35f3e01cce70c76": "Reset",
+  "809387cca456d3c8": "Library",
+  "a8741f5db9d12e7a": "Grouped",
+  "03b37e217c7845b6": "Flat list",
+  "cee17057b794c79e": "Descriptions",
   "7f1ecb85ce32596b": "Det gick inte att kopiera grenen",
   "373e4ba119612e4e": "Det gick inte att kopiera tråd-ID",
   "98fc8937fe327596": "Trådens titel får inte vara tom",
@@ -8343,7 +8364,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäran", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -8352,7 +8377,11 @@
           [
             "term",
             "select",
-            { "cr": "ändringsbegäranden", "mr": "merge requests", "other": "pull requests" }
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
           ]
         ]
       }
@@ -10896,6 +10925,8 @@
   "7ac4455553fe632a": "Fortsätt",
   "dbdefddd97dbdbac": "Flytta tråd",
   "2eb5dc55455e0d27": "(tomt svar)",
+  "fbca04f7b07d78f0": "Pause paragraph",
+  "a0fe7ca85a86dc42": "Read aloud from this paragraph",
   "afe99176d9110617": "Forka från det här svaret",
   "11fc20f20336b19a": "Svara på det här svaret",
   "f6958f38dc87c712": "Forka från det här svaret",
@@ -11337,6 +11368,24 @@
   "782f53e41d8cb118": "Full åtkomst",
   "6420d1b544e25bc0": "Tillåt kommandon och ändringar utan att fråga.",
   "f3e628efe079a3fc": [["organization"], " begränsar trådar till ", ["mode"], "."],
+  "f3889d2f327cb96f": "Check open chats, show decisions and keep follow-ups in their original chats.",
+  "458575f0501b6a40": "Rank ten ways to improve a customer's whole job. Build only approved ideas.",
+  "68be65b8a49713b4": "Plan a feature or build it in Ocean. Verify the change before opening a PR.",
+  "3c7b7586aa74019c": "Reproduce the failure and add a regression check that proves the fix.",
+  "dc3b5699d14dcd50": "Review code, check risks or walk through the app visibly on request.",
+  "130292f5e807d464": "Compare layouts and show the result in Light mode on two screen sizes.",
+  "31dd8bc7713b311d": "Release approved work and verify it on the team's official app.",
+  "4d2a0eed76577029": "Start or resume a private Ocean sandbox for builds, tests and previews.",
+  "da604b0a6c990222": "Check client or team updates, review WhatsApp and draft replies for approval.",
+  "f1e285461b0b6dd5": "Plan eight Eden boards using buyer research and verified client examples.",
+  "45b0fdee093413ec": "Check T3 settings and connections or prepare a requested Nightly update.",
+  "b33a4be91fafcb5b": "Audit storage or check skill updates. Get approval before changing anything.",
+  "a4f2397437b5a6dc": "Draft a personal X post. Identify fork changes and credit the T3 team.",
+  "96df442c7987d440": "Keep the writer's meaning and cut vague claims, filler and jargon.",
+  "f80b31d45b12a680": "Review the selected teammate's messages and open items. Ask before follow-ups.",
+  "aed7dd18969eb3cb": "Review a chat, date range or checkpoint without advancing unread batches.",
+  "e100629d33097647": "Preview pack changes. Apply or publish only within a separate approval.",
+  "a1968124a81cda21": "Test what a change could break in other parts of the app.",
   "d7cb45af5c78b157": "Lokal utcheckning eller worktree",
   "4a5b2fa42b4f00e5": "Gren och pull request",
   "aa3c0b142e86e0b7": "Ändringar",
@@ -11875,6 +11924,9 @@
   "830c0d59f168e295": "Knyt ihop dina enheter. Publicera den här miljön och anslut resten, allt på ett ställe.",
   "caaf2ca5395728f5": "Visa inte det här igen",
   "fb4516dffeebe159": "Klar",
+  "e87cab9e8af2e2c2": "Jump to current",
+  "978d4257c3d14a12": "Voice",
+  "c0a4841052a648d1": "Loading voices…",
   "a4461ecfdea68985": "Inga andra miljöer är publicerade på ditt konto än. Publicera en från en annan enhet så visas den här.",
   "1a8f76b3aee18b3c": "Kontrollerar aktuell installation",
   "eff1b91c43c2b398": "Väntar på installationsprogrammet",
@@ -12329,6 +12381,8 @@
   "2d65ecab1d4b2e9e": "Ljudförhandsvisning",
   "6b15826a94660c9d": "Pausa uppläsningen",
   "e8390228d598643b": "Läs upp",
+  "7cf8efdbfe38b6ac": ["Change voice: ", ["voice"]],
+  "f5fcd5493cf06cbd": ["Read-aloud speed: ", ["speed"]],
   "db2ceba8607de735": "Det gick inte att spela upp uppläsningen.",
   "23bbde5000dbfcac": ["Kapitel ", ["number"]],
   "2eadad21918d4f2e": "Föregående kapitel",
@@ -12770,6 +12824,9 @@
   "d37430d49c7b81e2": "Tilldelade",
   "6c153c606975ca7d": "Att ändra tilldelade kräver triageåtkomst i den här ärendehanteraren.",
   "43fd78982dfdb01f": "Beskrivning",
+  "c2c2228283f4d3a3": "Group under",
+  "aba9d2a430a66a06": "Top level",
+  "4c0e7576fac85523": "Recommend",
   "5409427d66947407": "Redigera beskrivning",
   "0b1272e86761a7d9": "_Ingen beskrivning angiven._",
   "7a35b2050efbd057": ["Aktivitet (", ["count"], ")"],
@@ -12796,6 +12853,28 @@
   ],
   "c6cd4fa0f73cfbee": "Vem som helst",
   "74f2a3cac928b01b": "Visa alla",
+  "cc61c0e08d01bcfe": "All",
+  "24c304e4d3456565": ["For ", ["project"]],
+  "4fbefb1c7c9b4642": [["count"], " skills"],
+  "edbf20fd9c940163": "Clear filters",
+  "28dfce9a2a4e2ba7": "After the last reply",
+  "926f1194ed57c39b": "For your draft",
+  "d09bd9f3042a5e63": "Project shortcuts",
+  "49e701709faf9c13": "Choose the skills you want to include.",
+  "ac99aeac5316749e": "Browse all skills",
+  "9199390014cb32c3": "Consider a second check before moving on.",
+  "567290bacecb34ad": "No additional matches. Check the library for other options.",
+  "4f4eb5fbca316a97": "Based on your draft, latest exchange and project. Already mentioned skills are excluded.",
+  "fc22fc9933dc34c2": "Used together more than once",
+  "9e1c87eaae8a9614": "Save workflow",
+  "9dd300d895fbea03": ["Saved for ", ["project"]],
+  "bd631e99679b1800": "Remove workflow",
+  "d0c29c9180799f56": "Start a workflow",
+  "462707b8d4336109": "Prompt only",
+  "104f8478911a6be7": ["Add ", ["count"], " to draft"],
+  "4639226f223a5537": "Add skills to draft",
+  "e533a69180a2b268": "Learn locally",
+  "00bf05f8d011afbc": "Clear history",
   "012b7628608bc604": "Inga matchande projekt.",
   "af7eb4f9c7f0f575": "Filter",
   "08247dd39b0c85ff": "Tilldelad",
@@ -13449,6 +13528,7 @@
   "a29ce759c3db9fc9": "Skärmbilden sparades",
   "a080811179b9fbee": "Inspelningen sparades",
   "fd70fd2901ce4695": "Bifoga i chatten",
+  "18e5707fbb0bbd10": "Unable to copy screenshot",
   "f5c8b08a9b00899b": "Det gick inte att kopiera skärmbildens sökväg",
   "a46a40ee11ab130e": "Det gick inte att kopiera inspelningens sökväg",
   "409b7b3fddc75973": "Det gick inte att stoppa inspelningen",
@@ -13562,7 +13642,17 @@
   "ec4bf0bce12d6b9c": "Länkar...",
   "3e42814d5a07cf27": "Länka",
   "2fa87a620c5db1e0": "Länka pull request",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " vill merga in i ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " vill merga in i ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Kunde inte spara underhållaråtkomst",
   "0132728080519974": [
     "Kunde inte kopiera länken till ",
@@ -13741,6 +13831,14 @@
   "21143872c444ccc5": "Det gick inte att läsa in artefakterna",
   "8a1f9bbe21d7c3c8": "Föregående",
   "5eb8c8980296dbfb": "Nästa",
+  "6ceaa00783d71a45": "Save routine",
+  "b88d605486bd682f": "Review selected skills",
+  "80eea8bf570080ab": "Review",
+  "64be9fc1e3bf6eec": "What am I missing?",
+  "ba02234297d480db": "Skills Copilot",
+  "88f70da7d4fba5c3": [["project"], " · ", ["count"], " available · Only adds to your draft"],
+  "d1535d01f262b73e": "No skills are available for this provider and workspace. Try a provider with skills enabled.",
+  "199e166198de25b9": "Find a skill or describe a task",
   "c317fa79a76d4963": "Källkod",
   "552a619e54d5a384": "Inga artefakter för den här versionen",
   "92bb23bf0e906311": ["Den här grenen är inaktuell jämfört med ", ["baseBranch"], "."],
@@ -15221,7 +15319,14 @@
   "90084d8fffa782d8": "Länkad av dig",
   "d7ed527e069220cf": "Skapad från den här tråden",
   "8f6d43742110dd63": "Länkad av agenten",
-  "a3d03da7c8b9912e": ["länkad", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "länkad",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Hittad i stacken",
   "edd5611a96a67013": "Avfärdad",
   "3d6039f3e56f6448": "Väntar på värdens status",
@@ -15253,10 +15358,24 @@
   "5f029a6440de2840": "Länkade objekt är inte tillgängliga",
   "f4c3f09d10b451b3": "Trådens miljö är inte tillgänglig.",
   "d2645d42c8609ac7": [
-    ["count", "plural", { "one": [["count"], " länkad"], "other": [["count"], " länkade"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkad"],
+        "other": [["count"], " länkade"]
+      }
+    ]
   ],
   "5b244ccb8a5d771e": [
-    ["count", "plural", { "one": [["count"], " öppen"], "other": [["count"], " öppna"] }]
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen"],
+        "other": [["count"], " öppna"]
+      }
+    ]
   ],
   "106c1bf3308a8c33": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter",
   "15a560968264b0ed": "Öppna",
@@ -15938,7 +16057,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -17429,6 +17557,7 @@
   "4ca899fc9f087a9e": "Grupp",
   "a8719ef28bc70f35": "När",
   "f6000f71c73b475d": "Alltid",
+  "589e994a3310f2f6": "Only on a phrase",
   "43f352fb68f0096a": "När-uttryck",
   "9ccdc3db777ed5db": ["Redigera kortkommando för ", ["command"], ": ", ["shortcut"]],
   "5cc061b32f25fe0a": "Ej tilldelat",
@@ -17486,6 +17615,10 @@
   "1c1929d5704758d3": "Länkade miljöer",
   "612cd1682e2c6ea7": "Kör arbetsflöden i flera steg från filer i mappen workflows i serverns T3-hemkatalog. Öppna dem från kommandopaletten. När det är av körs inget i mappen; körningar väntar tills det slås på igen.",
   "b43641ed4dc3539a": "Arbetsflöden",
+  "e2bb3b43072f2845": "Missing",
+  "86a99c2fdac34df7": "Manage",
+  "55e7c6972553ac73": " · In draft",
+  "99cbe165b333459f": "Draft shortcut",
   "1740c3938dd7faa9": "Hur många överhoppade körningar varje arbetsflöde behåller i sin historik. Äldre överhoppade körningar tas bort; körningar som gjorde något behålls alltid.",
   "a8db80235fa5f820": "Återställ antal sparade överhoppade körningar till standard",
   "b02798098387a77e": "Sparade överhoppade körningar",
@@ -17652,6 +17785,12 @@
   "ca272a649715dd4d": "Normal",
   "796905c02c52d80b": "Mer sällan",
   "830cff6cd71685a3": "Endast manuellt",
+  "a4627c1533e29c7d": "Priority",
+  "c8ff8df4b8ffb01b": "Trigger phrases, one per line",
+  "579c8eba67b9e51f": "Instructions added to the draft",
+  "e06340b174d89bb0": "Draft only. Provider files and approvals stay unchanged.",
+  "84fc1036293dd1e9": "Remove override",
+  "e7c5095532619ab5": "Suggested",
   "96fd7b15a8863857": [["environment"], " föredra"],
   "bf2c60bedab84daa": [["environment"], " mer sällan"],
   "5013d99244264f02": [["environment"], " endast manuellt"],
@@ -19156,6 +19295,16 @@
   "ff16061e72d7207b": "Återställ standardläge för diff-filer till standard",
   "2af9803f8d97f2e2": "Ihopfällda",
   "0f2f621b14cb9594": "Utfällda",
+  "972334b269bdd611": "Compact",
+  "a679e9cc9a055b00": "Skills & rules",
+  "61146a7452b88179": "New draft skill",
+  "b705b91bd96bec88": "Shortcut name",
+  "2507d6064f8966a5": "Create draft skill",
+  "7929f030d5ef0bef": "Hidden",
+  "e68198a69b408fb4": "Hide from menu",
+  "cd31ebcb15054d4a": "Label",
+  "9a8f6d3c03fb799c": "Rename command in T3",
+  "9841f4c7c8379d8a": "Selecting this name inserts the original provider command.",
   "04f0afcb696860e0": "Återställ proaktiva paneler till standard",
   "d0f59e3bd18a620a": "När en inaktiv Claude-tråd på över 200 000 token ska komprimeras: när du kommer tillbaka, precis innan dess promptcache går ut, eller aldrig. Varje Claude-leverantör kan åsidosätta detta.",
   "c4187917b1a58a7f": "Återställ komprimering av inaktiva trådar till standard",
@@ -22047,6 +22196,8 @@
   "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Abonnemang",
   "542b6cc324265cb6": "Via",
+  "1ab673a0ed313801": "Weekly limit",
+  "a945a6b908426a80": "Limit reached",
   "b542cf2e60ab1a0a": "Kvar",
   "d842db45f35ec58e": "Återställs",
   "e686e0ac1986b577": "Jämn takt",
@@ -22104,6 +22255,16 @@
       }
     }
   ],
+  "fa8b82a342f63f95": "Current",
+  "7b9fe31e8f42cba7": "Typical",
+  "bd5324bc98d86ec6": "Budget",
+  "f6337573fed0b99a": "To reset",
+  "a1145e6fe2e52312": [["amount"], "%/day"],
+  "b88cdfb15a9d8187": [["amount"], "%/h"],
+  "5d82e0e0e31f00f1": "How pace works · 14-day review",
+  "a57636c7cc54850c": "Current uses the last 15–35 minutes. Typical uses at least two hours of observed usage. Budget spreads what’s left until reset. A dash means there isn’t enough fresh data.",
+  "4118a0d4827ef812": "Correct calls about running out before reset, made about 30 minutes before an observed outcome. Timing error covers correctly predicted limits only.",
+  "52d1acaa6af318be": "Mean error",
   "982fab1ffc4881b4": [["label"], " (", ["shortcut"], ")"],
   "8b0f4fd2fc72dc41": [["start"], " till ", ["end"]],
   "40093c0b46900f0d": "Sökväg i användning",
@@ -23065,10 +23226,18 @@
   "a5f0bcfda41e0b8c": "Fortsätt läsa upp",
   "945aec5c9eb93728": "Pausa uppläsningen",
   "da71f3e542e592d1": "Förbereder uppläsning",
-  "1651b2b4470b3502": "Läser upp",
   "ee5965c6551e270b": "Gå till aktuell plats",
+  "3919e36f60a7fa08": "Drag to move player",
+  "5e03fe79644df084": "Exit click-to-read mode",
+  "996932ab4eac3945": "Click any paragraph to read",
+  "e567a09f8daabc18": "Previous paragraph",
+  "da11cf365e0b1fa0": "Next paragraph",
+  "9cd8bf45b3694241": ["~", ["wpm"], " wpm"],
+  "2c7831aecc4ecde1": "Decrease reading speed",
   "3156457de567e2e3": "Uppläsningshastighet",
+  "3ed85bd07c2a3bba": "Increase reading speed",
   "88e63f144acff25e": "Sluta läsa upp",
+  "2ff63f873221029c": "Close read aloud",
   "912fdb97fe4427d7": "Avbryt talgenereringen",
   "09b131a81b2a523b": "Det gick inte att börja logga in med OpenRouter. Försök igen.",
   "02157f2744ed96c4": "OpenRouter godtog inte den här inloggningen. Logga in igen.",
@@ -23160,11 +23329,15 @@
   "19e2a9ff13a49122": "Röst",
   "eebf4c72cea52c81": "Ett tomt värde använder leverantörens standardröst.",
   "3a00471c7a24c9ca": "Standard",
+  "7d41224493190960": "Open read aloud",
   "191adbb054026bc0": "Uppläsningsröst",
   "97f5396b2104de65": "Sök röster",
+  "23a64441ac3d88d4": "Listen",
+  "20aded12f7897c63": "Click-to-read.",
+  "c415c961aca6247b": "Click any paragraph to listen from there.",
   "95392c8b9041ca83": "Standardröst",
   "b971c34c2a6001c1": "Hastighet",
-  "b406fdff78ca6204": "Uppspelningshastighet.",
+  "ce080707de84ef20": "Playback speed from 0.5× to 4.5×.",
   "06159fe223ae0433": "Hoppa över kodblock",
   "8e581086faee8a75": "Läser upp text och inbäddade identifierare utan att läsa upp kodblock.",
   "a7ed9f047a895afc": "Hoppa över kodblock vid uppläsning",
@@ -23558,8 +23731,21 @@
   "a0a40e4f3b7652dd": ["Poster i ", ["label"]],
   "6bfbb7478e35f0f6": "ordlistan",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Det gick inte att infoga färdighetens instruktioner. Välj en fullständig, läsbar lokal färdighetsfil.",
   "c626556267b04869": "Dikteringen skickades inte. Spara nycklarna säkert eller ta bort dem från det ursprungliga utkastet och skicka igen.",
@@ -23583,11 +23769,21 @@
     " i inställningarna för versionshantering."
   ],
   "a21254b9f28477f8": [["label"], "-konto för ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Den här inloggningen är inte längre inloggad, så ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " använder standardkontot."
   ],
   "4e1b110c75783939": "Ta bort åsidosättning",

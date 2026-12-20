@@ -173,7 +173,7 @@ it("stays quiet when its own cleanup closes the audio context", async () => {
   expect(microphone.onError).not.toHaveBeenCalled();
 });
 
-it("unblocks and releases the voice session when aborted during a hung AudioContext.resume, and resumes suspended capture", async () => {
+it("unblocks and releases the voice session when aborted during a hung AudioContext.resume, and reports suspended capture", async () => {
   let resumeCount = 0;
   let closeCount = 0;
   let stateChangeListener: (() => void) | undefined;
@@ -226,6 +226,7 @@ it("unblocks and releases the voice session when aborted during a hung AudioCont
     },
   );
   const stopTrack = vi.fn();
+  const onError = vi.fn();
   using _mic = vi.spyOn(navigator.mediaDevices, "getUserMedia").mockResolvedValue({
     getTracks: () => [{ stop: stopTrack, addEventListener() {} }],
   } as unknown as MediaStream);
@@ -234,7 +235,7 @@ it("unblocks and releases the voice session when aborted during a hung AudioCont
     {
       getMicrophoneId: async () => "",
       onLevel: vi.fn(),
-      onError: vi.fn(),
+      onError,
     },
     async () => ({ locale: "en", transcribe: async () => "ok" }),
   );
@@ -262,11 +263,10 @@ it("unblocks and releases the voice session when aborted during a hung AudioCont
   await controller.start();
   expect(controller.currentState.phase).toBe("recording");
 
-  // AudioContext suspending mid-recording should automatically trigger resume().
-  const resumesBeforeSuspend = resumeCalls;
+  // AudioContext suspending mid-recording reports a failure instead of recording silence.
   contextState = "suspended";
   stateChangeListener?.();
-  expect(resumeCalls).toBe(resumesBeforeSuspend + 1);
+  expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: "microphone-failed" }));
 
   controller.cancel();
 });

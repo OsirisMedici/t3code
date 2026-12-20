@@ -264,7 +264,6 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
     ),
   );
 
-
   // A rejection of this request's images says nothing about the model.
   it.effect("still generates text when images are rejected", () =>
     Effect.gen(function* () {

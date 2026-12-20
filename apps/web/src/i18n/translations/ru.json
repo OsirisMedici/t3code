@@ -6476,6 +6476,9 @@
   "967d2af58c666135": "Ответить на диалог браузера предпросмотра",
   "5d5780a305e11a0b": "Снимок страницы предпросмотра",
   "363ac2c20d8ab7c3": "Использовать браузер предпросмотра",
+  "dd789a9abdfd85a2": "Run a batch in the preview browser",
+  "2e58039131d7eb71": "List WebMCP tools in the preview browser",
+  "01f3fdbec6933aea": "Call a WebMCP tool in the preview browser",
   "2a2f509dc02395c0": "Нажать в браузере предпросмотра",
   "baed1a3d4278b6be": "Нажать клавишу в браузере предпросмотра",
   "a7bf7ffd893e5bb7": "Ввести текст в браузере предпросмотра",
@@ -8592,6 +8595,24 @@
   "9fc9c45ad6a9bd17": "Действие с тредом недоступно",
   "c09ae2eda0c0bdb5": "Это подключение не может изменить один или несколько выбранных тредов.",
   "b80b9f86f2172c46": "Все проекты",
+  "8cb48ff09b70fdb5": "Could not save or load. Check the fields and reload the latest revision.",
+  "53e463f5183711ff": "Menu editor",
+  "6de6aca906c53ac0": ["Revision ", ["version"]],
+  "297f415036fbc412": "History",
+  "8da2cb2319c96a81": "Discard",
+  "88fe7d1bad5f1ce0": "Another edit landed. Discard to reload.",
+  "1677bdc6222c6811": "Menu unavailable. Keeping the last good version.",
+  "2e67722375b8f543": "Original defaults",
+  "38cff4f1fa314e4a": "Restore",
+  "effdb15e5e4112d8": "Quick bar",
+  "804c13ea63278c56": "Number of shortcuts",
+  "34a559000b0b8258": "Add shortcut",
+  "a998cecaec0bd1b5": "Automatic · add shortcut",
+  "b35f3e01cce70c76": "Reset",
+  "809387cca456d3c8": "Library",
+  "a8741f5db9d12e7a": "Grouped",
+  "03b37e217c7845b6": "Flat list",
+  "cee17057b794c79e": "Descriptions",
   "7f1ecb85ce32596b": "Не удалось скопировать ветку",
   "373e4ba119612e4e": "Не удалось скопировать ID треда",
   "98fc8937fe327596": "Название треда не может быть пустым",
@@ -9232,7 +9253,11 @@
           [
             "term",
             "select",
-            { "cr": "запроса на изменение", "mr": "мерж-реквеста", "other": "пул-реквеста" }
+            {
+              "cr": "запроса на изменение",
+              "mr": "мерж-реквеста",
+              "other": "пул-реквеста"
+            }
           ]
         ],
         "many": [
@@ -9241,7 +9266,11 @@
           [
             "term",
             "select",
-            { "cr": "запросов на изменение", "mr": "мерж-реквестов", "other": "пул-реквестов" }
+            {
+              "cr": "запросов на изменение",
+              "mr": "мерж-реквестов",
+              "other": "пул-реквестов"
+            }
           ]
         ],
         "one": [
@@ -9250,7 +9279,11 @@
           [
             "term",
             "select",
-            { "cr": "запрос на изменение", "mr": "мерж-реквест", "other": "пул-реквест" }
+            {
+              "cr": "запрос на изменение",
+              "mr": "мерж-реквест",
+              "other": "пул-реквест"
+            }
           ]
         ],
         "other": [
@@ -9259,7 +9292,11 @@
           [
             "term",
             "select",
-            { "cr": "запроса на изменение", "mr": "мерж-реквеста", "other": "пул-реквеста" }
+            {
+              "cr": "запроса на изменение",
+              "mr": "мерж-реквеста",
+              "other": "пул-реквеста"
+            }
           ]
         ]
       }
@@ -11874,6 +11911,8 @@
   "7ac4455553fe632a": "Продолжить",
   "dbdefddd97dbdbac": "Перенести тред",
   "2eb5dc55455e0d27": "(пустой ответ)",
+  "fbca04f7b07d78f0": "Pause paragraph",
+  "a0fe7ca85a86dc42": "Read aloud from this paragraph",
   "afe99176d9110617": "Ответвить от этого ответа",
   "11fc20f20336b19a": "Ответить на этот ответ",
   "f6958f38dc87c712": "Ответвить от этого ответа",
@@ -12343,6 +12382,24 @@
   "782f53e41d8cb118": "Полный доступ",
   "6420d1b544e25bc0": "Разрешать команды и правки без запросов.",
   "f3e628efe079a3fc": [["organization"], " ограничивает треды режимом «", ["mode"], "»."],
+  "f3889d2f327cb96f": "Check open chats, show decisions and keep follow-ups in their original chats.",
+  "458575f0501b6a40": "Rank ten ways to improve a customer's whole job. Build only approved ideas.",
+  "68be65b8a49713b4": "Plan a feature or build it in Ocean. Verify the change before opening a PR.",
+  "3c7b7586aa74019c": "Reproduce the failure and add a regression check that proves the fix.",
+  "dc3b5699d14dcd50": "Review code, check risks or walk through the app visibly on request.",
+  "130292f5e807d464": "Compare layouts and show the result in Light mode on two screen sizes.",
+  "31dd8bc7713b311d": "Release approved work and verify it on the team's official app.",
+  "4d2a0eed76577029": "Start or resume a private Ocean sandbox for builds, tests and previews.",
+  "da604b0a6c990222": "Check client or team updates, review WhatsApp and draft replies for approval.",
+  "f1e285461b0b6dd5": "Plan eight Eden boards using buyer research and verified client examples.",
+  "45b0fdee093413ec": "Check T3 settings and connections or prepare a requested Nightly update.",
+  "b33a4be91fafcb5b": "Audit storage or check skill updates. Get approval before changing anything.",
+  "a4f2397437b5a6dc": "Draft a personal X post. Identify fork changes and credit the T3 team.",
+  "96df442c7987d440": "Keep the writer's meaning and cut vague claims, filler and jargon.",
+  "f80b31d45b12a680": "Review the selected teammate's messages and open items. Ask before follow-ups.",
+  "aed7dd18969eb3cb": "Review a chat, date range or checkpoint without advancing unread batches.",
+  "e100629d33097647": "Preview pack changes. Apply or publish only within a separate approval.",
+  "a1968124a81cda21": "Test what a change could break in other parts of the app.",
   "d7cb45af5c78b157": "Локальная копия или рабочее дерево",
   "4a5b2fa42b4f00e5": "Ветка и пул-реквест",
   "aa3c0b142e86e0b7": "Изменения",
@@ -12919,6 +12976,9 @@
   "830c0d59f168e295": "Объедините устройства в сеть. Опубликуйте это окружение и подключите остальные — всё в одном месте.",
   "caaf2ca5395728f5": "Больше не показывать",
   "fb4516dffeebe159": "Готово",
+  "e87cab9e8af2e2c2": "Jump to current",
+  "978d4257c3d14a12": "Voice",
+  "c0a4841052a648d1": "Loading voices…",
   "a4461ecfdea68985": "В вашем аккаунте пока нет других опубликованных окружений. Опубликуйте окружение с другого устройства, и оно появится здесь.",
   "1a8f76b3aee18b3c": "Проверка текущей установки",
   "eff1b91c43c2b398": "Ожидание установщика",
@@ -13383,6 +13443,8 @@
   "2d65ecab1d4b2e9e": "Прослушать аудио",
   "6b15826a94660c9d": "Приостановить чтение",
   "e8390228d598643b": "Читать вслух",
+  "7cf8efdbfe38b6ac": ["Change voice: ", ["voice"]],
+  "f5fcd5493cf06cbd": ["Read-aloud speed: ", ["speed"]],
   "db2ceba8607de735": "Не удалось воспроизвести озвучку.",
   "23bbde5000dbfcac": ["Глава ", ["number"]],
   "2eadad21918d4f2e": "Предыдущая глава",
@@ -13830,6 +13892,9 @@
   "d37430d49c7b81e2": "Исполнители",
   "6c153c606975ca7d": "Для изменения исполнителей нужен доступ triage к этому трекеру.",
   "43fd78982dfdb01f": "Описание",
+  "c2c2228283f4d3a3": "Group under",
+  "aba9d2a430a66a06": "Top level",
+  "4c0e7576fac85523": "Recommend",
   "5409427d66947407": "Изменить описание",
   "0b1272e86761a7d9": "_Описание отсутствует._",
   "7a35b2050efbd057": ["Активность (", ["count"], ")"],
@@ -13858,6 +13923,28 @@
   ],
   "c6cd4fa0f73cfbee": "Любой",
   "74f2a3cac928b01b": "Показать все",
+  "cc61c0e08d01bcfe": "All",
+  "24c304e4d3456565": ["For ", ["project"]],
+  "4fbefb1c7c9b4642": [["count"], " skills"],
+  "edbf20fd9c940163": "Clear filters",
+  "28dfce9a2a4e2ba7": "After the last reply",
+  "926f1194ed57c39b": "For your draft",
+  "d09bd9f3042a5e63": "Project shortcuts",
+  "49e701709faf9c13": "Choose the skills you want to include.",
+  "ac99aeac5316749e": "Browse all skills",
+  "9199390014cb32c3": "Consider a second check before moving on.",
+  "567290bacecb34ad": "No additional matches. Check the library for other options.",
+  "4f4eb5fbca316a97": "Based on your draft, latest exchange and project. Already mentioned skills are excluded.",
+  "fc22fc9933dc34c2": "Used together more than once",
+  "9e1c87eaae8a9614": "Save workflow",
+  "9dd300d895fbea03": ["Saved for ", ["project"]],
+  "bd631e99679b1800": "Remove workflow",
+  "d0c29c9180799f56": "Start a workflow",
+  "462707b8d4336109": "Prompt only",
+  "104f8478911a6be7": ["Add ", ["count"], " to draft"],
+  "4639226f223a5537": "Add skills to draft",
+  "e533a69180a2b268": "Learn locally",
+  "00bf05f8d011afbc": "Clear history",
   "012b7628608bc604": "Нет подходящих проектов.",
   "af7eb4f9c7f0f575": "Фильтры",
   "08247dd39b0c85ff": "Исполнитель",
@@ -14558,6 +14645,7 @@
   "a29ce759c3db9fc9": "Скриншот сохранён",
   "a080811179b9fbee": "Запись сохранена",
   "fd70fd2901ce4695": "Прикрепить к чату",
+  "18e5707fbb0bbd10": "Unable to copy screenshot",
   "f5c8b08a9b00899b": "Не удалось скопировать путь к скриншоту",
   "a46a40ee11ab130e": "Не удалось скопировать путь к записи",
   "409b7b3fddc75973": "Не удалось остановить запись",
@@ -14685,7 +14773,17 @@
   "ec4bf0bce12d6b9c": "Привязка...",
   "3e42814d5a07cf27": "Привязать",
   "2fa87a620c5db1e0": "Привязать пул-реквест",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " хочет слить в ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " хочет слить в ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Не удалось сохранить доступ для мейнтейнеров",
   "0132728080519974": [
     [
@@ -14850,6 +14948,14 @@
   "21143872c444ccc5": "Не удалось загрузить артефакты",
   "8a1f9bbe21d7c3c8": "Назад",
   "5eb8c8980296dbfb": "Далее",
+  "6ceaa00783d71a45": "Save routine",
+  "b88d605486bd682f": "Review selected skills",
+  "80eea8bf570080ab": "Review",
+  "64be9fc1e3bf6eec": "What am I missing?",
+  "ba02234297d480db": "Skills Copilot",
+  "88f70da7d4fba5c3": [["project"], " · ", ["count"], " available · Only adds to your draft"],
+  "d1535d01f262b73e": "No skills are available for this provider and workspace. Try a provider with skills enabled.",
+  "199e166198de25b9": "Find a skill or describe a task",
   "c317fa79a76d4963": "Исходный код",
   "552a619e54d5a384": "Для этой версии нет артефактов",
   "92bb23bf0e906311": ["Эта ветка отстаёт от ", ["baseBranch"], "."],
@@ -16467,7 +16573,14 @@
   "90084d8fffa782d8": "Привязан вами",
   "d7ed527e069220cf": "Создан из этого треда",
   "8f6d43742110dd63": "Привязан агентом",
-  "a3d03da7c8b9912e": ["привязан", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "привязан",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Найден в стеке",
   "edd5611a96a67013": "Скрыт",
   "3d6039f3e56f6448": "Ожидание состояния хоста",
@@ -17202,7 +17315,12 @@
     [
       "count",
       "plural",
-      { "few": "секунды", "many": "секунд", "one": "секунда", "other": "секунды" }
+      {
+        "few": "секунды",
+        "many": "секунд",
+        "one": "секунда",
+        "other": "секунды"
+      }
     ]
   ],
   "ec045fc4902f8611": "Интервал проверки провайдеров",
@@ -18791,6 +18909,7 @@
   "4ca899fc9f087a9e": "Группа",
   "a8719ef28bc70f35": "Когда",
   "f6000f71c73b475d": "Всегда",
+  "589e994a3310f2f6": "Only on a phrase",
   "43f352fb68f0096a": "Выражение when",
   "9ccdc3db777ed5db": ["Изменить сочетание для ", ["command"], ": ", ["shortcut"]],
   "5cc061b32f25fe0a": "Не назначено",
@@ -18848,6 +18967,10 @@
   "1c1929d5704758d3": "Привязанные окружения",
   "612cd1682e2c6ea7": "Запускайте многошаговые воркфлоу из файлов в папке workflows домашней папки T3 этого сервера. Открывайте их из палитры команд. Пока функция выключена, ничего из этой папки не выполняется; запуски ждут, пока её снова не включат.",
   "b43641ed4dc3539a": "Воркфлоу",
+  "e2bb3b43072f2845": "Missing",
+  "86a99c2fdac34df7": "Manage",
+  "55e7c6972553ac73": " · In draft",
+  "99cbe165b333459f": "Draft shortcut",
   "1740c3938dd7faa9": "Сколько пропущенных запусков каждый воркфлоу хранит в истории. Более старые пропущенные запуски удаляются; запуски, которые что-то сделали, сохраняются всегда.",
   "a8db80235fa5f820": "Сбросить число хранимых пропущенных запусков",
   "b02798098387a77e": "Хранимые пропущенные запуски",
@@ -19025,6 +19148,12 @@
   "ca272a649715dd4d": "Обычно",
   "796905c02c52d80b": "Реже",
   "830cff6cd71685a3": "Только вручную",
+  "a4627c1533e29c7d": "Priority",
+  "c8ff8df4b8ffb01b": "Trigger phrases, one per line",
+  "579c8eba67b9e51f": "Instructions added to the draft",
+  "e06340b174d89bb0": "Draft only. Provider files and approvals stay unchanged.",
+  "84fc1036293dd1e9": "Remove override",
+  "e7c5095532619ab5": "Suggested",
   "96fd7b15a8863857": [["environment"], ": предпочитать"],
   "bf2c60bedab84daa": [["environment"], ": реже"],
   "5013d99244264f02": [["environment"], ": только вручную"],
@@ -20574,6 +20703,16 @@
   "ff16061e72d7207b": "Сбросить состояние файлов диффа к значению по умолчанию",
   "2af9803f8d97f2e2": "Свёрнуты",
   "0f2f621b14cb9594": "Развёрнуты",
+  "972334b269bdd611": "Compact",
+  "a679e9cc9a055b00": "Skills & rules",
+  "61146a7452b88179": "New draft skill",
+  "b705b91bd96bec88": "Shortcut name",
+  "2507d6064f8966a5": "Create draft skill",
+  "7929f030d5ef0bef": "Hidden",
+  "e68198a69b408fb4": "Hide from menu",
+  "cd31ebcb15054d4a": "Label",
+  "9a8f6d3c03fb799c": "Rename command in T3",
+  "9841f4c7c8379d8a": "Selecting this name inserts the original provider command.",
   "04f0afcb696860e0": "Сбросить заблаговременные панели к значению по умолчанию",
   "d0f59e3bd18a620a": "Когда сжимать неактивный тред Claude больше 200 000 токенов: после вашего возвращения, перед самым истечением его кеша промптов или никогда. Каждый провайдер Claude может это переопределить.",
   "c4187917b1a58a7f": "Сбросить сжатие простаивающих тредов к значению по умолчанию",
@@ -23673,6 +23812,8 @@
   "41f3328940bf1211": ["Аккаунт ", ["initials"]],
   "21fbd82ecb2862c7": "План",
   "542b6cc324265cb6": "Через",
+  "1ab673a0ed313801": "Weekly limit",
+  "a945a6b908426a80": "Limit reached",
   "b542cf2e60ab1a0a": "Осталось",
   "d842db45f35ec58e": "Сброс",
   "e686e0ac1986b577": "Равномерный темп",
@@ -23741,6 +23882,16 @@
       }
     }
   ],
+  "fa8b82a342f63f95": "Current",
+  "7b9fe31e8f42cba7": "Typical",
+  "bd5324bc98d86ec6": "Budget",
+  "f6337573fed0b99a": "To reset",
+  "a1145e6fe2e52312": [["amount"], "%/day"],
+  "b88cdfb15a9d8187": [["amount"], "%/h"],
+  "5d82e0e0e31f00f1": "How pace works · 14-day review",
+  "a57636c7cc54850c": "Current uses the last 15–35 minutes. Typical uses at least two hours of observed usage. Budget spreads what’s left until reset. A dash means there isn’t enough fresh data.",
+  "4118a0d4827ef812": "Correct calls about running out before reset, made about 30 minutes before an observed outcome. Timing error covers correctly predicted limits only.",
+  "52d1acaa6af318be": "Mean error",
   "982fab1ffc4881b4": [["label"], " (", ["shortcut"], ")"],
   "8b0f4fd2fc72dc41": ["С ", ["start"], " по ", ["end"]],
   "40093c0b46900f0d": "Навигация по использованию",
@@ -24749,10 +24900,18 @@
   "a5f0bcfda41e0b8c": "Продолжить чтение",
   "945aec5c9eb93728": "Приостановить чтение",
   "da71f3e542e592d1": "Подготовка к чтению",
-  "1651b2b4470b3502": "Чтение вслух",
   "ee5965c6551e270b": "К текущему месту",
+  "3919e36f60a7fa08": "Drag to move player",
+  "5e03fe79644df084": "Exit click-to-read mode",
+  "996932ab4eac3945": "Click any paragraph to read",
+  "e567a09f8daabc18": "Previous paragraph",
+  "da11cf365e0b1fa0": "Next paragraph",
+  "9cd8bf45b3694241": ["~", ["wpm"], " wpm"],
+  "2c7831aecc4ecde1": "Decrease reading speed",
   "3156457de567e2e3": "Скорость чтения вслух",
+  "3ed85bd07c2a3bba": "Increase reading speed",
   "88e63f144acff25e": "Остановить чтение",
+  "2ff63f873221029c": "Close read aloud",
   "912fdb97fe4427d7": "Отменить синтез речи",
   "09b131a81b2a523b": "Не удалось начать вход через OpenRouter. Попробуйте ещё раз.",
   "02157f2744ed96c4": "OpenRouter не принял этот вход. Войдите снова.",
@@ -24845,11 +25004,15 @@
   "19e2a9ff13a49122": "Голос",
   "eebf4c72cea52c81": "Пустое значение означает голос провайдера по умолчанию.",
   "3a00471c7a24c9ca": "По умолчанию",
+  "7d41224493190960": "Open read aloud",
   "191adbb054026bc0": "Голос для чтения вслух",
   "97f5396b2104de65": "Поиск голосов",
+  "23a64441ac3d88d4": "Listen",
+  "20aded12f7897c63": "Click-to-read.",
+  "c415c961aca6247b": "Click any paragraph to listen from there.",
   "95392c8b9041ca83": "Голос по умолчанию",
   "b971c34c2a6001c1": "Скорость",
-  "b406fdff78ca6204": "Скорость воспроизведения.",
+  "ce080707de84ef20": "Playback speed from 0.5× to 4.5×.",
   "06159fe223ae0433": "Пропускать блоки кода",
   "8e581086faee8a75": "Читает текст и встроенные идентификаторы, не озвучивая блоки кода.",
   "a7ed9f047a895afc": "Пропускать блоки кода при чтении",
@@ -25270,8 +25433,21 @@
   "a0a40e4f3b7652dd": [["label"], ": записи"],
   "6bfbb7478e35f0f6": "словарь",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" через ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " через ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Не удалось вставить инструкции навыка. Выберите полный локальный файл навыка, доступный для чтения.",
   "c626556267b04869": "Продиктованный текст не отправлен. Сохраните ключи из исходного черновика в защищённом виде или удалите их и повторите отправку.",
@@ -25295,11 +25471,21 @@
     " в настройках контроля версий."
   ],
   "a21254b9f28477f8": ["Аккаунт ", ["label"], " для ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["По умолчанию (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "По умолчанию (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "По умолчанию",
   "9074ac3bf0bf490a": [
     "Этот вход больше не активен, поэтому ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " использует аккаунт по умолчанию."
   ],
   "4e1b110c75783939": "Сбросить переопределение",

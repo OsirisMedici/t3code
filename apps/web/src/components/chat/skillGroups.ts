@@ -1,5 +1,5 @@
-import { msg, type Msg } from "gt-react";
-import { m } from "../../i18n/messages";
+import { mSource, msg, type Msg } from "gt-react";
+const m = (value: string | Msg) => mSource(value);
 import { ordered, type MenuConfig } from "@t3tools/shared/skillMenu";
 import type { ServerProviderSkill } from "@t3tools/contracts";
 import { searchProviderSkills } from "../../providerSkillSearch";
