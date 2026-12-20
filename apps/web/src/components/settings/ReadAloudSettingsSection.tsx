@@ -77,14 +77,12 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useCloudRead } from "./CloudVoiceConfiguration";
 import { CatalogCombobox } from "./CatalogCombobox";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
-import { orderSpeechLanguages } from "./SpeechModelComparison";
+import { orderSpeechLanguages, useSpeechModelSizeFormatter } from "./SpeechModelComparison";
 import { languageLabel } from "./SpeechLanguageSelect";
 import { preferredSpeechLanguages } from "../../speech/preferredSpeechLanguages";
 import { ReadAloudKeyDialog } from "./ReadAloudKeyDialog";
 import { SpeechProviderIcon } from "./SpeechProviderIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-const formatSize = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
 
 function LocalSpeechModel({
   prepared,
@@ -109,6 +107,7 @@ function LocalSpeechModel({
   onDownloaded: () => void;
   onChanged: () => void;
 }) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const locale = useLocale();
   const languages = model.languages ?? [];
@@ -293,6 +292,7 @@ function WordTimingRow({
   refreshing: boolean;
   onChanged: () => void;
 }) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const canManage = useEnvironmentScope(prepared.environmentId, AuthSettingsWriteScope);
   const [requesting, setRequesting] = useState(false);
