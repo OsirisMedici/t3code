@@ -3,6 +3,7 @@ import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/p
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId, type ComponentProps } from "react";
 import { AssistantCitationSource } from "./AssistantCitationSource";
+import { type ReadAloudSource } from "@t3tools/client-runtime/read-aloud";
 import { ReadAloudButton } from "./ReadAloudButton";
 import { findRevealRef } from "./markdownFindContext";
 import {
@@ -51,6 +52,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   workspaceRoot,
   findActive = false,
   readAloudId,
+  readAloudSource,
   citationSource,
 }: {
   planMarkdown: string;
@@ -60,6 +62,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   workspaceRoot: string | undefined;
   findActive?: boolean;
   readAloudId?: string | undefined;
+  readAloudSource?: ReadAloudSource | undefined;
   citationSource?: Omit<ComponentProps<typeof AssistantCitationSource>, "children">;
 }) {
   const gt = useGT();
@@ -203,7 +206,12 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         </div>
         <div className="flex items-center gap-1">
           {readAloudId && planMarkdown.trim() ? (
-            <ReadAloudButton id={readAloudId} text={planMarkdown} />
+            <ReadAloudButton
+              id={readAloudId}
+              text={planMarkdown}
+              source={readAloudSource}
+              placement="opening"
+            />
           ) : null}
           <Menu>
             <MenuTrigger

@@ -1,4 +1,4 @@
-import type { ReadAloudHighlight } from "@t3tools/client-runtime/read-aloud";
+import type { ReadAloudHighlight, ReadAloudSource } from "@t3tools/client-runtime/read-aloud";
 import type { ReadAloudSettings } from "@t3tools/contracts";
 import { fileLinkLabelParts } from "@t3tools/shared/fileLinks";
 import {
@@ -65,6 +65,32 @@ const pickModeListeners = new Set<() => void>();
 let activeBlockElement: HTMLElement | null = null;
 // One per mounted timeline; each reveals only replies in its own thread.
 const revealers = new Set<(id: string) => boolean>();
+let pendingRevealId: string | null = null;
+let presentedBarCount = 0;
+const presentedBarListeners = new Set<() => void>();
+
+/** Tracks whether an in-timeline ReadAloudBar is mounted so GlobalReadAloudBar stays out of its way. */
+export function registerPresentedReadAloudBar() {
+  presentedBarCount++;
+  if (presentedBarCount === 1) {
+    for (const listener of presentedBarListeners) listener();
+  }
+  return () => {
+    presentedBarCount = Math.max(0, presentedBarCount - 1);
+    if (presentedBarCount === 0) {
+      for (const listener of presentedBarListeners) listener();
+    }
+  };
+}
+
+export const isReadAloudBarPresented = () => presentedBarCount > 0;
+
+export function subscribeReadAloudBarPresented(listener: () => void) {
+  presentedBarListeners.add(listener);
+  return () => {
+    presentedBarListeners.delete(listener);
+  };
+}
 
 /** Whether click-to-read block selection mode is currently armed. */
 export const readAloudPickMode = () => pickMode;
@@ -121,6 +147,9 @@ export function subscribeReadAloudAway(listener: () => void) {
 /** The timeline lends this a way to scroll a reply back in after virtualization dropped it. */
 export function setReadAloudRevealer(next: (id: string) => boolean) {
   revealers.add(next);
+  if (pendingRevealId && next(pendingRevealId)) {
+    pendingRevealId = null;
+  }
   return () => {
     revealers.delete(next);
   };
@@ -138,6 +167,27 @@ export function returnToReadAloud() {
 
 /** Not `instanceof Text`: a popped-out thread's document makes text nodes of its own window. */
 const isText = (node: Node): node is Text => node.nodeType === Node.TEXT_NODE;
+
+/**
+ * Reveals message `id` now if its timeline is mounted, or queues it to reveal as soon as
+ * navigating back to that thread mounts its timeline.
+ */
+export function requestReturnToReadAloud(id: string | null) {
+  if (!id) return;
+  userScrolledAt = null;
+  if (readingId === id && readingRange?.startContainer.isConnected) {
+    pendingRevealId = null;
+    follow(readingRange, true);
+    return;
+  }
+  for (const reveal of revealers) {
+    if (reveal(id)) {
+      pendingRevealId = null;
+      return;
+    }
+  }
+  pendingRevealId = id;
+}
 
 const supported = () =>
   typeof CSS !== "undefined" && "highlights" in CSS && typeof Highlight !== "undefined";
@@ -164,7 +214,10 @@ export function readAloudHighlightRoot(id: string) {
     roots.set(id, element);
     paint();
     return () => {
-      if (roots.get(id) === element) roots.delete(id);
+      if (roots.get(id) === element) {
+        roots.delete(id);
+        if (scroller && !scroller.isConnected) watchScroller(null);
+      }
     };
   };
 }
@@ -202,10 +255,9 @@ function formulaAt(root: HTMLElement, start: number, end: number) {
 /** The hover underline shows as soon as a reply is being read, before its first word is spoken. */
 function markReading() {
   const { status } = readAloudController.getSnapshot();
-  document.documentElement.toggleAttribute(
-    HIGHLIGHT_MARKER,
-    status !== "idle" && status !== "error",
-  );
+  const active = status !== "idle" && status !== "error";
+  if (!active) pendingRevealId = null;
+  document.documentElement.toggleAttribute(HIGHLIGHT_MARKER, active);
 }
 
 function paint() {
@@ -246,6 +298,8 @@ function paint() {
       readingRange.selectNode(formula);
       watchScroller(formula.closest<HTMLElement>(".messages-timeline-scroll"));
       follow(readingRange);
+    } else if (scroller && !scroller.isConnected) {
+      watchScroller(null);
     }
     return measureAway();
   }
@@ -507,14 +561,15 @@ export function readAloudFromBlock(
   markdown: string,
   settings: ReadAloudSettings,
   block: HTMLElement,
+  source?: ReadAloudSource,
 ) {
   const from = readAloudSourceAt(id, markdown, block, 0);
   if (readAloudController.isReading(id) && from !== null) {
     return readAloudController.seek(id, from);
   }
   return from === null
-    ? readAloudController.start(id, markdown, settings)
-    : readAloudController.start(id, markdown, settings, from, true);
+    ? readAloudController.start(id, markdown, settings, undefined, false, undefined, source)
+    : readAloudController.start(id, markdown, settings, from, true, undefined, source);
 }
 
 /** Moves reading forward or backward by one readable block in the active reply. */

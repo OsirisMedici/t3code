@@ -1,8 +1,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
-import { Volume2Icon } from "lucide-react";
+import { Loader2Icon, PlayIcon, SquareIcon, Volume2Icon } from "lucide-react";
 import { useClientSettings } from "../../hooks/useSettings";
-import { readAloudButtonAction } from "@t3tools/client-runtime/read-aloud";
+import { readAloudButtonAction, type ReadAloudSource } from "@t3tools/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "../../speech/readAloud";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -15,7 +15,17 @@ export function toastReadAloudError(id: string, title: string) {
     toastManager.add({ type: "error", title, description: result.error });
 }
 
-export function ReadAloudButton({ id, text }: { id: string; text: string }) {
+export function ReadAloudButton({
+  id,
+  text,
+  source,
+  placement = "footer",
+}: {
+  id: string;
+  text: string;
+  source?: ReadAloudSource | undefined;
+  placement?: "opening" | "footer";
+}) {
   const settings = useClientSettings((value) => value.readAloud);
   const state = useSyncExternalStore(
     readAloudController.subscribe,
@@ -33,23 +43,33 @@ export function ReadAloudButton({ id, text }: { id: string; text: string }) {
       : action === "resume"
         ? gt`Resume reading`
         : gt`Read aloud`;
+  const isOpening = placement === "opening";
   return (
     <Tooltip>
       <TooltipTrigger
         render={
           <Button
             type="button"
-            size="xs"
-            // The player above the composer shows what is being read; this only marks which reply.
-            variant={reading ? "ghost" : "ghost-muted"}
+            size={isOpening ? "xs-pill" : "xs"}
+            data-testid={isOpening ? "read-aloud-opening-button" : "read-aloud-footer-button"}
+            variant={reading ? (isOpening ? "secondary" : "ghost") : "ghost-muted"}
             aria-label={label}
             aria-pressed={reading}
             onClick={async () => {
-              await readAloudController.toggle(id, text, settings);
+              await readAloudController.toggle(id, text, settings, source);
               toastReadAloudError(id, gt`Could not read aloud`);
             }}
           >
-            <Volume2Icon className="size-3" />
+            {action === "cancel" ? (
+              <Loader2Icon className="size-3 motion-safe:animate-spin" aria-hidden />
+            ) : action === "stop" ? (
+              <SquareIcon className="size-2.5 fill-current" aria-hidden />
+            ) : action === "resume" ? (
+              <PlayIcon className="size-3 fill-current" aria-hidden />
+            ) : (
+              <Volume2Icon className="size-3" aria-hidden />
+            )}
+            {isOpening ? <span>{label}</span> : null}
           </Button>
         }
       />
