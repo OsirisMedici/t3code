@@ -17,6 +17,7 @@ import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   type AntigravityAuthConfig,
   type AntigravityProfile,
+  antigravityTokenRefreshUnreachable,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   makeAntigravityStderrHandler,
@@ -254,6 +255,49 @@ describe("Antigravity sign-in errors", () => {
       ),
     ).toBe(true);
   });
+
+  it.effect("distinguishes offline token refresh failures from genuine OAuth rejections", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped();
+      const logDirectory = path.join(profileDirectory, "antigravity-acp", "log");
+
+      expect(yield* antigravityTokenRefreshUnreachable(profileDirectory)).toBe(false);
+
+      yield* fs.makeDirectory(logDirectory, { recursive: true });
+      const writeLog = (name: string, lines: ReadonlyArray<string>) =>
+        fs.writeFileString(path.join(logDirectory, name), `${lines.join("\n")}\n`);
+
+      yield* writeLog("acp-server-20261220_160648-50588.log", [
+        "I1220 16:06:48.290067 201 keyring.go:60] keyringAuth: loaded token, expiry=2026-12-20 16:11:16 +0530 IST expired=false",
+        'W1220 16:06:48.306042 201 browser.go:402] token refresh failed due to network error: Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host',
+        'W1220 16:06:48.306392 201 keyring.go:71] keyringAuth: token validation failed due to network error (token may still be valid): Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host',
+      ]);
+      expect(yield* antigravityTokenRefreshUnreachable(profileDirectory)).toBe(true);
+
+      yield* writeLog("acp-server-20261220_160650-50589.log", [
+        'W1220 16:06:50.100000 201 browser.go:403] token refresh failed due to network error: Post "https://oauth2.googleapis.com/token": EOF',
+      ]);
+      expect(yield* antigravityTokenRefreshUnreachable(profileDirectory)).toBe(true);
+
+      yield* writeLog("acp-server-20261220_160700-50599.log", [
+        "W1220 16:07:15.046247 69 keyring.go:117] keyringAuth: timed out after 15s, skipping keyring auth",
+        'I1220 16:07:15.050897 198 keyring.go:73] keyringAuth: saved token invalid: Post "https://oauth2.googleapis.com/token": context canceled',
+      ]);
+      expect(yield* antigravityTokenRefreshUnreachable(profileDirectory)).toBe(true);
+
+      yield* writeLog("acp-server-20261220_160800-50610.log", [
+        'I1220 16:08:00.194712 283 keyring.go:73] keyringAuth: saved token invalid: oauth2: "invalid_grant" "Bad Request"',
+      ]);
+      expect(yield* antigravityTokenRefreshUnreachable(profileDirectory)).toBe(false);
+
+      yield* writeLog("acp-server-20261220_160900-50620.log", [
+        'W1220 16:09:00.100000 44 auth_handlers.go:144] authenticate("oauth-personal") failed: No browser is available here',
+      ]);
+      expect(yield* antigravityTokenRefreshUnreachable(profileDirectory)).toBe(false);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("Antigravity stdout compatibility", () => {

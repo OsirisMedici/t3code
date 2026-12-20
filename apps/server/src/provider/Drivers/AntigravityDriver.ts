@@ -67,9 +67,11 @@ import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
+  ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  antigravityTokenRefreshUnreachable,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -809,11 +811,25 @@ export const AntigravityDriver: ProviderDriver<
           ),
         start: () =>
           startCompatible().pipe(
-            Effect.tapError((cause): Effect.Effect<void> =>
-              runtimeInput.onAuthorizationUrl === undefined &&
-              isAntigravitySignInRequiredError(cause)
-                ? provider.onAuthRequired
-                : Effect.void,
+            Effect.catchIf(
+              (cause) =>
+                runtimeInput.onAuthorizationUrl === undefined &&
+                isAntigravitySignInRequiredError(cause),
+              (cause) =>
+                antigravityTokenRefreshUnreachable(profileDirectory).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                  Effect.flatMap((unreachable) =>
+                    unreachable
+                      ? Effect.fail(
+                          new AcpErrors.AcpTransportError({
+                            detail: ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
+                            cause,
+                          }),
+                        )
+                      : provider.onAuthRequired.pipe(Effect.andThen(Effect.fail(cause))),
+                  ),
+                ),
             ),
           ),
       };
@@ -1315,16 +1331,19 @@ export const AntigravityDriver: ProviderDriver<
               instanceId,
               detail: isAntigravitySignInRequiredError(cause)
                 ? "Sign in to Antigravity in provider settings before refreshing models."
-                : cause._tag === "ProviderSetupError" &&
-                    (cause.operation === "configure" ||
-                      cause.operation === "resolve" ||
-                      cause.operation === "start")
+                : cause._tag === "AcpTransportError" &&
+                    cause.detail === ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE
                   ? cause.detail
-                  : cause._tag === "AcpTransportError" &&
-                      isProviderSetupError(cause.cause) &&
-                      cause.cause.operation === "runtime"
-                    ? cause.cause.detail
-                    : refreshFailureDetail(cause),
+                  : cause._tag === "ProviderSetupError" &&
+                      (cause.operation === "configure" ||
+                        cause.operation === "resolve" ||
+                        cause.operation === "start")
+                    ? cause.detail
+                    : cause._tag === "AcpTransportError" &&
+                        isProviderSetupError(cause.cause) &&
+                        cause.cause.operation === "runtime"
+                      ? cause.cause.detail
+                      : refreshFailureDetail(cause),
               cause,
             }),
       ),
