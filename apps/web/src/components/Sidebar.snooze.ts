@@ -8,13 +8,13 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { serverEnvironment } from "../state/server";
 import { formatShortTimestamp } from "../timestampFormat";
 import { toastManager } from "./ui/toast";
 
 export { snoozeWakeLabel, type SnoozePreset };
 
-/** The snooze menu for a thread, from its environment's presets, read when the menu opens. */
 export function resolveSnoozePresets(
   now: Date,
   timestampFormat: TimestampFormat,
@@ -47,9 +47,13 @@ export function pickSnoozePreset(
 }
 
 function snoozeOptions(timestampFormat: TimestampFormat, environmentId: EnvironmentId) {
-  const presets = appAtomRegistry.get(
-    serverEnvironment.settingsValueAtom(environmentId),
-  )?.snoozePresets;
+  const localId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+  const readPresets = (id: EnvironmentId) =>
+    appAtomRegistry.get(serverEnvironment.settingsValueAtom(id))?.snoozePresets;
+  const presets =
+    localId === null || localId === environmentId
+      ? readPresets(environmentId)
+      : (readPresets(localId) ?? readPresets(environmentId));
   return {
     ...(presets ? { presets } : {}),
     formatTime: (date: Date) => formatShortTimestamp(date.toISOString(), timestampFormat),
