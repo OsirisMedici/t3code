@@ -511,6 +511,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     serverEnvironment.configValueAtom(activeThreadEnvironmentId),
     (config) => config?.environment.platform.os === "windows",
   );
+  const windowsDrivePaths = useAtomValue(
+    serverEnvironment.configValueAtom(activeThreadEnvironmentId),
+    (config) => config?.environment.capabilities.windowsDrivePaths,
+  );
   const gt = useGT();
   const canvas = use(ChatCanvasTimelineContext);
   const chatCanvas = use(ChatCanvasContext);
@@ -902,27 +906,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
             const id = `${routeThreadKey}:${messageId}`;
             const source = buildTimelineReadAloudSource(messageId);
             const from = readAloudSourceAt(id, markdown, node, offset);
-            void (
-              from === null
-                ? readAloudController.start(
-                    id,
-                    markdown,
-                    readAloudSettings,
-                    undefined,
-                    false,
-                    undefined,
-                    source,
-                  )
-                : readAloudController.start(
-                    id,
-                    markdown,
-                    readAloudSettings,
-                    from,
-                    true,
-                    undefined,
-                    source,
-                  )
-            ).then(() => toastReadAloudError(id, gt`Could not read aloud`));
+            void readAloudController
+              .start(
+                id,
+                markdown,
+                readAloudSettings,
+                from ?? undefined,
+                from !== null,
+                undefined,
+                source,
+                {
+                  windowsDrivePaths,
+                },
+              )
+              .then(() => toastReadAloudError(id, gt`Could not read aloud`));
           },
         };
   const matchedApprovalRequestIds = new Set<string>();
@@ -1598,6 +1595,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     resolvedTheme,
     workspaceRoot,
     windowsHost,
+    windowsDrivePaths,
     skills,
     runs,
     activeThreadEnvironmentId,

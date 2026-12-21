@@ -801,3 +801,32 @@ it("preserves thread source metadata across pause, resume, speed, voice changes,
   expect(controller.getSnapshot().source).toBeUndefined();
   await Promise.all([runA, speedRun, voiceRun, runB]);
 });
+
+it("keeps reading for the reply's host when a reading jumps to another place", async () => {
+  const spoken: string[] = [];
+  const controller = createReadAloudController(async (text) => {
+    spoken.push(text);
+    return {
+      play: async () => {},
+      pause: () => {},
+      stop: () => {},
+      finished: new Promise(() => {}),
+    };
+  });
+  const playing = () =>
+    new Promise<void>((resolve) => {
+      const unsubscribe = controller.subscribe(() => {
+        if (controller.getSnapshot().status !== "playing") return;
+        unsubscribe();
+        resolve();
+      });
+    });
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const markdown = "Intro.\n\nOpen C:\\work\\a.ts:3 now.";
+  void controller.toggle("1", markdown, settings, undefined, { windowsDrivePaths: false });
+  await playing();
+  void controller.jump("1", markdown.indexOf("Open"));
+  await playing();
+  expect(spoken).toEqual(["Intro.\nOpen C:\\work\\a.ts:3 now.", "Open C:\\work\\a.ts:3 now."]);
+  controller.stop();
+});

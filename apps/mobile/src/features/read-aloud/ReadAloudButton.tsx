@@ -36,6 +36,7 @@ export function ReadAloudButton({
   placement = "footer",
   buttonSize,
   iconSize,
+  windowsDrivePaths,
 }: {
   id: string;
   text: string;
@@ -43,6 +44,8 @@ export function ReadAloudButton({
   placement?: "opening" | "footer";
   buttonSize: number;
   iconSize: number;
+  /** The reply's host's `windowsDrivePaths` capability. */
+  windowsDrivePaths: boolean | undefined;
 }) {
   const settings = useReadAloudSettings();
   const state = useSyncExternalStore(
@@ -76,7 +79,7 @@ export function ReadAloudButton({
       }
       style={isOpening ? { minHeight: buttonSize } : { width: buttonSize, height: buttonSize }}
       onPress={async () => {
-        await readAloudController.toggle(id, text, settings, source);
+        await readAloudController.toggle(id, text, settings, source, { windowsDrivePaths });
         alertReadAloudError(id, gt`Could not read aloud`);
       }}
     >

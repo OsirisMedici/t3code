@@ -359,6 +359,11 @@ export type ReadAloudSource = {
   readonly threadTitle?: string;
   readonly messageId?: string;
 };
+/** What a reply's host does that changes how the reply shows, and so how it is read. */
+export interface ReadAloudHost {
+  /** The host's `windowsDrivePaths` capability; on `false` a `C:\x` in prose is read as written. */
+  readonly windowsDrivePaths?: boolean | undefined;
+}
 
 /** Whether a reading is idle, making speech, playing, paused, or failed, and for which message. */
 export type ReadAloudState = {
@@ -495,6 +500,7 @@ export function createReadAloudController(
     fromWord = false,
     resumeAt?: number,
     source?: ReadAloudSource,
+    host: ReadAloudHost = {},
   ) => {
     const request = ++requests;
     const resolvedSource = source ?? (reading?.id === id ? reading.source : undefined);
@@ -504,6 +510,7 @@ export function createReadAloudController(
     const words: ReadAloudWords = {
       math: pendingMath instanceof Promise ? await pendingMath.catch(() => undefined) : pendingMath,
       emoji: pendingEmoji && (await pendingEmoji.catch(() => undefined)),
+      windowsDrivePaths: host.windowsDrivePaths,
     };
     if (request !== requests) return;
     const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
@@ -677,11 +684,12 @@ export function createReadAloudController(
       markdown: string,
       settings: ReadAloudSettings,
       source?: ReadAloudSource,
+      host?: ReadAloudHost,
     ) {
       const action = readAloudButtonAction(state, id);
       if (action === "stop" || action === "cancel") stop();
       else if (action === "resume") await controller.resume();
-      else await start(id, markdown, settings, undefined, false, undefined, source);
+      else await start(id, markdown, settings, undefined, false, undefined, source, host);
     },
     /** Whether message `id` is being read, paused, or made into speech. */
     isReading,
@@ -691,7 +699,16 @@ export function createReadAloudController(
      */
     jump(id: string, from: number) {
       return reading && isReading(id)
-        ? start(id, reading.markdown, reading.settings, from, false, undefined, reading.source)
+        ? start(
+            id,
+            reading.markdown,
+            reading.settings,
+            from,
+            false,
+            undefined,
+            reading.source,
+            reading.words,
+          )
         : null;
     },
     /**
@@ -710,7 +727,16 @@ export function createReadAloudController(
       if (at === undefined) return null;
       if (at >= chunkFrom && at < chunkEnd && playback?.seek?.(at - chunkStart))
         return Promise.resolve();
-      return start(id, reading.markdown, reading.settings, from, true, undefined, reading.source);
+      return start(
+        id,
+        reading.markdown,
+        reading.settings,
+        from,
+        true,
+        undefined,
+        reading.source,
+        reading.words,
+      );
     },
     /** Reads on at `speed`; players that cannot change rate read again from the current word. */
     setSpeed(speed: number) {
@@ -737,6 +763,7 @@ export function createReadAloudController(
             true,
             spokenAt,
             current.source,
+            current.words,
           );
     },
     /** Switches the speaking voice mid-reading from the current spoken word. */
@@ -760,6 +787,7 @@ export function createReadAloudController(
             false,
             spokenAt,
             current.source,
+            current.words,
           )
         : start(
             current.id,
@@ -769,6 +797,7 @@ export function createReadAloudController(
             true,
             spokenAt,
             current.source,
+            current.words,
           );
     },
     /** How loud the reply being read is, from 0 to 1, while it plays. */

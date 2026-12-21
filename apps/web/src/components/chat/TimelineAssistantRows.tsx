@@ -175,6 +175,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               id={readAloudId}
               text={text}
               source={readAloudSource}
+              windowsDrivePaths={ctx.windowsDrivePaths}
               placement="opening"
             />
           </div>
@@ -293,6 +294,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               id={readAloudId}
               text={text}
               source={readAloudSource}
+              windowsDrivePaths={ctx.windowsDrivePaths}
               placement="footer"
             />
           </div>
@@ -342,6 +344,7 @@ export function SentMessageTimelineRow({
             id={readAloudId}
             text={row.text}
             source={readAloudSource}
+            windowsDrivePaths={ctx.windowsDrivePaths}
             placement="opening"
           />
         </div>
@@ -385,6 +388,7 @@ export function SentMessageTimelineRow({
             id={readAloudId}
             text={row.text}
             source={readAloudSource}
+            windowsDrivePaths={ctx.windowsDrivePaths}
             placement="footer"
           />
         </div>
@@ -510,6 +514,7 @@ function AssistantMessageMeta({
           text={message.text}
           source={buildReadAloudSource(ctx, message.id)}
           placement="footer"
+          windowsDrivePaths={ctx.windowsDrivePaths}
         />
       )}
       {!message.streaming && (
