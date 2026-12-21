@@ -1,7 +1,3 @@
-import { useSkillMenu } from "./useSkillMenu";
-import { skillAliases } from "./skillGroups";
-import { SkillsCopilot } from "./SkillsCopilot";
-import { recordSelection } from "./skillCopilot";
 import { copySnapshot } from "./copySnapshot";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
@@ -574,8 +570,6 @@ export interface ChatComposerProps {
   reportedModelSelection?: ModelSelection | null;
   activeProjectId: ProjectId | null;
   projectName?: string | undefined;
-  copilotGoal?: string | undefined;
-  copilotReply?: string | undefined;
 
   compactThreadUnavailable: boolean;
   compactDisabled: boolean;
@@ -1372,17 +1366,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (multipleModelSelections === null ? providerSendBlockReason : null)));
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
-  const copilotKey = JSON.stringify([
-    "t3.copilot.v1",
-    environmentId,
-    activeProjectId,
-    selectedProviderEntry?.instanceId,
-  ]);
   const selectedProviderSkills = selectedProviderStatus
     ? resolveProviderSkillsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SKILLS;
-  const liveSkills = useSkillMenu(activeProjectId ?? "");
-  const renamed = skillAliases(selectedProviderSkills, liveSkills.config);
   const selectedProviderSlashCommands = selectedProviderStatus
     ? resolveProviderSlashCommandsForCwd(selectedProviderStatus, gitCwd)
     : NO_PROVIDER_SLASH_COMMANDS;
@@ -1594,15 +1580,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     compactSlashCommandAvailable,
     slashCommandAtPromptStart,
     selectedProvider,
-    selectedProviderSkills: (() => {
-      const combined = renamed.entries.length
-        ? [...selectedProviderSkills, ...renamed.entries]
-        : selectedProviderSkills;
-      return composerTrigger &&
-        (activePendingProgress?.customAnswer ?? prompt)[composerTrigger.rangeStart] === ":"
-        ? combined.filter(providerSkillHasFile)
-        : combined;
-    })(),
+    selectedProviderSkills:
+      composerTrigger &&
+      (activePendingProgress?.customAnswer ?? prompt)[composerTrigger.rangeStart] === ":"
+        ? selectedProviderSkills.filter(providerSkillHasFile)
+        : selectedProviderSkills,
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
@@ -2808,7 +2790,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         return;
       }
-      const replacement = `$${renamed.aliases.get(item.skill.name) ?? item.skill.name} `;
+      const replacement = `$${item.skill.name} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -3100,10 +3082,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onResume();
       return true;
     }
-    const submittedPrompt = promptRef.current;
     const submission = submitComposerDraft({
       resolve: m,
-      prompt: submittedPrompt,
+      prompt: promptRef.current,
       submissionTarget,
       event,
       onSend: (sendEvent) => {
@@ -3124,8 +3105,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     setComposerSubmissionError(submission.validationMessage);
     if (!submission.didDispatch) return false;
-    if (activeProjectId && !isEditingQueuedMessage && canOperateThread)
-      recordSelection(copilotKey, submittedPrompt, selectedProviderSkills);
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
       blurMobileComposerAfterSend();
@@ -5211,43 +5190,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             ) : null}
 
-            {canOperateThread &&
-              activeProjectId &&
-              !isComposerCollapsedMobile &&
-              !projectSelectionRequired &&
-              !isComposerApprovalState &&
-              !showProviderUnavailable &&
-              !activePendingProgress &&
-              pendingUserInputs.length === 0 &&
-              !isEditingQueuedMessage &&
-              !speechInput.freezesEditor &&
-              !isSendBusy &&
-              !environmentUnavailable &&
-              !prompt.trimStart().startsWith("/") && (
-                <div className="min-w-0 px-2 pt-2">
-                  <SkillsCopilot
-                    key={copilotKey + composerSessionKey}
-                    storageKey={copilotKey}
-                    scope={activeProjectId ?? ""}
-                    live={liveSkills}
-                    project={projectName ?? "Project"}
-                    skills={selectedProviderSkills}
-                    draft={prompt}
-                    goal={freshSessionArmed ? "" : (props.copilotGoal ?? "")}
-                    reply={
-                      freshSessionArmed || phase === "running" || phase === "connecting"
-                        ? ""
-                        : (props.copilotReply ?? "")
-                    }
-                    insert={(prefix) =>
-                      promptRef.current === prompt &&
-                      applyPromptReplacementStable(0, 0, prefix, {
-                        expandedCursorAfterReplace: prefix.length + prompt.length,
-                      })
-                    }
-                  />
-                </div>
-              )}
             <div
               ref={(node) => {
                 setComposerMenuAnchor(node);
@@ -5398,10 +5340,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     }
                     placeholderSuffix={
                       offeredPromptSuggestion !== null ? (
-                        <span className="ms-2 inline-flex align-[1px]">
+                        // The placeholder ignores pointer events so clicks reach the editor; only this hint opts back in.
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          aria-label={gt`Use suggested prompt`}
+                          className="pointer-events-auto relative ms-2 -top-px inline-flex cursor-pointer rounded pointer-coarse:after:absolute pointer-coarse:after:left-1/2 pointer-coarse:after:top-1/2 pointer-coarse:after:size-full pointer-coarse:after:min-h-11 pointer-coarse:after:min-w-11 pointer-coarse:after:-translate-x-1/2 pointer-coarse:after:-translate-y-1/2 [&:hover_kbd]:text-foreground"
+                          onPointerDown={(event) => event.preventDefault()}
+                          onClick={() => {
+                            const accepted = promptSuggestionToAccept(
+                              offeredPromptSuggestion,
+                              promptRef.current,
+                            );
+                            if (accepted !== null) applyPromptReplacementStable(0, 0, accepted);
+                          }}
+                        >
                           <span className="pointer-coarse:hidden">
                             <Kbd dir="ltr" variant="outline">
-                              {isMacPlatform(navigator.platform) ? "↵ Return" : "↵ Enter"}
+                              ⇥ Tab
                             </Kbd>
                           </span>
                           <span
@@ -5410,22 +5366,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           >
                             <ArrowRightIcon className="size-3.5" />
                           </span>
-                        </span>
+                        </button>
                       ) : undefined
-                    }
-                    onPlaceholderClick={
-                      offeredPromptSuggestion !== null
-                        ? () => {
-                            const accepted = promptSuggestionToAccept(
-                              offeredPromptSuggestion,
-                              promptRef.current,
-                            );
-                            if (accepted !== null) applyPromptReplacementStable(0, 0, accepted);
-                          }
-                        : undefined
-                    }
-                    placeholderActionLabel={
-                      offeredPromptSuggestion !== null ? gt`Use suggested prompt` : undefined
                     }
                     disabled={
                       projectSelectionRequired ||

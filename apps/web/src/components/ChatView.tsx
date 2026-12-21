@@ -4520,15 +4520,6 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadId={activeThreadId}
                                 activeThread={activeThread}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
-                                copilotGoal={
-                                  timelineMessages.findLast((message) => message.role === "user")
-                                    ?.text
-                                }
-                                copilotReply={
-                                  timelineMessages.at(-1)?.role === "assistant"
-                                    ? timelineMessages.at(-1)?.text
-                                    : undefined
-                                }
                                 readPromptHistory={readPromptHistoryStable}
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState
