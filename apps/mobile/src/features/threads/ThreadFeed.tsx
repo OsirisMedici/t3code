@@ -2240,6 +2240,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             text={renderedText}
             source={readAloudSource}
             placement="opening"
+            windowsDrivePaths={props.markdownLinkHandlers.windowsDrivePaths}
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
           />
