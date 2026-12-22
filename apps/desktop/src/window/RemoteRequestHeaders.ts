@@ -7,7 +7,7 @@ const REMOTE_REQUEST_URL_PATTERNS = ["http://*/*", "https://*/*", "ws://*/*", "w
 
 export interface MainWindowRequestHeaderPolicy {
   readonly desktopOrigin: string;
-  readonly mainWebContentsId: number;
+  readonly mainWebContentsIds: ReadonlySet<number>;
   readonly clerkFrontendApiHostname?: string | undefined;
   readonly devServerOrigin?: string | undefined;
   readonly isDevelopment: boolean;
@@ -92,7 +92,8 @@ export function stripDesktopOriginHeaders(
   policy: MainWindowRequestHeaderPolicy,
   details: MainWindowRequestHeaderDetails,
 ): Record<string, string> | undefined {
-  if (details.webContentsId !== policy.mainWebContentsId) return undefined;
+  if (details.webContentsId === undefined || !policy.mainWebContentsIds.has(details.webContentsId))
+    return undefined;
   if (isSubframe(details)) return undefined;
   if (!hasExactDesktopOriginHeader(details.requestHeaders, policy.desktopOrigin)) {
     return undefined;
@@ -112,18 +113,31 @@ export function stripDesktopOriginHeaders(
   return nextHeaders;
 }
 
+const registeredSessions = new WeakMap<Pick<Electron.Session, "webRequest">, Set<number>>();
+
 export function installMainWindowRemoteRequestHeaderPolicy(
   session: Pick<Electron.Session, "webRequest">,
-  policy: MainWindowRequestHeaderPolicy,
+  webContentsId: number,
+  policy: Omit<MainWindowRequestHeaderPolicy, "mainWebContentsIds">,
 ): () => void {
-  session.webRequest.onBeforeSendHeaders(
-    { urls: REMOTE_REQUEST_URL_PATTERNS },
-    (details, callback) => {
-      const requestHeaders = stripDesktopOriginHeaders(policy, details);
-      callback(requestHeaders === undefined ? {} : { requestHeaders });
-    },
-  );
+  // Electron retains only the last onBeforeSendHeaders listener for a session.
+  const existing = registeredSessions.get(session);
+  const ids = existing ?? new Set<number>();
+  ids.add(webContentsId);
+  if (!existing) {
+    registeredSessions.set(session, ids);
+    const sessionPolicy = { ...policy, mainWebContentsIds: ids };
+    session.webRequest.onBeforeSendHeaders(
+      { urls: REMOTE_REQUEST_URL_PATTERNS },
+      (details, callback) => {
+        const requestHeaders = stripDesktopOriginHeaders(sessionPolicy, details);
+        callback(requestHeaders === undefined ? {} : { requestHeaders });
+      },
+    );
+  }
   return () => {
+    if (!ids.delete(webContentsId) || ids.size > 0) return;
+    registeredSessions.delete(session);
     session.webRequest.onBeforeSendHeaders(null);
   };
 }

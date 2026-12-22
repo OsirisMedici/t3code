@@ -69,13 +69,13 @@ const environmentInput = {
   runningUnderArm64Translation: false,
 } satisfies DesktopEnvironment.MakeDesktopEnvironmentInput;
 
-function makeFakeBrowserWindow() {
+function makeFakeBrowserWindow(id = 1, session?: Electron.Session) {
   const windowListeners = new Map<string, (...args: readonly unknown[]) => void>();
   const webContentsListeners = new Map<string, (...args: readonly unknown[]) => void>();
   let zoomLevel = 0;
   const webContents = {
-    id: 1,
-    session: {
+    id,
+    session: session ?? {
       setPermissionRequestHandler: vi.fn(),
       availableSpellCheckerLanguages: ["en-GB", "en-US"],
       getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
@@ -243,6 +243,8 @@ const desktopWindowBoundsEquivalence = Schema.toEquivalence(
 
 function layerTest(input: {
   readonly window: Electron.BrowserWindow;
+  readonly otherWindows?: Electron.BrowserWindow[];
+  readonly onSave?: (windows: readonly DesktopAppSettings.DesktopAppWindow[]) => void;
   readonly createCount: Ref.Ref<number>;
   readonly mainWindow: Ref.Ref<Option.Option<Electron.BrowserWindow>>;
   readonly createdWindowOptions?: Electron.BrowserWindowConstructorOptions[];
@@ -274,8 +276,13 @@ function layerTest(input: {
   const layerDesktopAppSettings = Layer.succeed(DesktopAppSettings.DesktopAppSettings, {
     get: Effect.sync(() => desktopSettings),
     load: Effect.sync(() => desktopSettings),
-    setMainWindowBounds: (bounds, isMaximized) =>
+    setAppWindows: (windows) =>
       Effect.gen(function* () {
+        input.onSave?.(windows);
+        desktopSettings = { ...desktopSettings, appWindows: windows };
+        const main = windows.find(({ id }) => id === "main");
+        if (!main?.bounds) return { settings: desktopSettings, changed: true };
+        const { bounds, isMaximized } = main;
         if (input.beforeMainWindowBoundsUpdate) {
           yield* input.beforeMainWindowBoundsUpdate(bounds);
         }
@@ -313,7 +320,8 @@ function layerTest(input: {
       }).pipe(
         Effect.andThen(Ref.update(input.createCount, (count) => count + 1)),
         Effect.andThen(input.onWindowCreate ?? Effect.void),
-        Effect.as(input.window),
+        Effect.andThen(Ref.get(input.createCount)),
+        Effect.map((count) => input.otherWindows?.[count - 2] ?? input.window),
       ),
     main: Ref.get(input.mainWindow),
     currentMainOrFirst: Ref.get(input.mainWindow).pipe(
@@ -688,6 +696,82 @@ describe("DesktopWindow", () => {
         assert.equal(fake.send.mock.calls.length, 0);
       }).pipe(Effect.provide(layerTest({ window: fake.window, createCount, mainWindow })));
     }),
+  );
+
+  it.effect(
+    "restores every open window once, leaves new windows at root and prunes only deliberate closes",
+    () =>
+      Effect.gen(function* () {
+        const first = makeFakeBrowserWindow();
+        const session = first.window.webContents.session;
+        const second = makeFakeBrowserWindow(2, session);
+        const third = makeFakeBrowserWindow(3, session);
+        const secondId = "22222222-2222-4222-8222-222222222222";
+        const secondBounds = { x: 120, y: 30, width: 900, height: 620 };
+        const options: Electron.BrowserWindowConstructorOptions[] = [];
+        const saved: (readonly DesktopAppSettings.DesktopAppWindow[])[] = [];
+        const previous = [
+          {
+            id: "main",
+            bounds: null,
+            route: "#/threads/one",
+            isMaximized: false,
+            isFullScreen: false,
+          },
+          {
+            id: secondId,
+            bounds: secondBounds,
+            route: "#/settings",
+            isMaximized: false,
+            isFullScreen: true,
+          },
+        ];
+        second.isFullScreen.mockReturnValue(true);
+        second.getNormalBounds.mockReturnValue(secondBounds);
+        const layer = layerTest({
+          window: first.window,
+          otherWindows: [second.window, third.window],
+          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+          createCount: yield* Ref.make(0),
+          createdWindowOptions: options,
+          desktopSettings: { ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS, appWindows: previous },
+          onSave: (windows) => saved.push(windows),
+        });
+        yield* Effect.gen(function* () {
+          const windows = yield* DesktopWindow.DesktopWindow;
+          const state = yield* DesktopState.DesktopState;
+          yield* windows.ensureMain;
+          yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
+          assert.equal(options.length, 2);
+          assert.equal(first.loadURL.mock.calls[0]?.[0], "t3code-dev://app/#/threads/one");
+          assert.equal(second.loadURL.mock.calls[0]?.[0], "t3code-dev://app/#/settings");
+          assert.equal(options[1]?.x, secondBounds.x);
+          second.windowListeners.get("ready-to-show")?.();
+          assert.deepEqual(second.setFullScreen.mock.calls, [[true]]);
+          yield* windows.createMain;
+          assert.equal(third.loadURL.mock.calls[0]?.[0], "t3code-dev://app/");
+          const args = options.map((o) => o.webPreferences?.additionalArguments?.[0]);
+          assert.equal(args[0], "--t3-window-id=main");
+          assert.equal(args[1], "--t3-window-id=" + secondId);
+          assert.match(args[2]!, /^--t3-window-id=[a-f0-9-]{36}$/);
+          assert.equal(vi.mocked(session.webRequest.onBeforeSendHeaders).mock.calls.length, 1);
+          first.windowListeners.get("closed")?.();
+          assert.equal(vi.mocked(session.webRequest.onBeforeSendHeaders).mock.calls.length, 1);
+          third.webContentsListeners.get("did-navigate-in-page")?.(
+            {},
+            "t3code-dev://app/#/threads/three",
+            true,
+          );
+          yield* Ref.set(state.quitting, true);
+          yield* windows.flushMainWindowBounds;
+          second.windowListeners.get("closed")?.();
+          third.windowListeners.get("closed")?.();
+          assert.equal(saved.at(-1)?.length, 2);
+          assert.deepEqual(saved.at(-1)?.[0], previous[1]);
+          assert.equal(saved.at(-1)?.[1]?.route, "#/threads/three");
+          assert.equal(vi.mocked(session.webRequest.onBeforeSendHeaders).mock.calls.length, 2);
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   it.effect("persists normal bounds and state for a maximized window", () =>

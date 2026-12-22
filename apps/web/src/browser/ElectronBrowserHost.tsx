@@ -8,10 +8,11 @@ import {
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { type ComponentProps, useState } from "react";
+import { type ComponentProps, useEffect, useState } from "react";
 
 import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 
+import { isThreadRoutePathname } from "~/threadRoutes";
 import { isElectron } from "~/env";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
@@ -31,6 +32,7 @@ import { useBrowserPointerStore } from "./browserPointerStore";
 import { HostedBrowserWebview } from "./HostedBrowserWebview";
 import { openUrlInPreview } from "./openFileInPreview";
 import { rendersServerTabNatively } from "./previewRuntime";
+import { claimServerTab, useServerTabHosts } from "./serverTabHost";
 import { previewRuntimeTabId } from "./previewRuntimeTabId";
 
 /** Every session this window renders as a hosted webview, in a fixed (non-display) order. */
@@ -175,7 +177,42 @@ function AuthorizedBrowserWebview(props: ComponentProps<typeof HostedBrowserWebv
     AuthPreviewOperateScope,
   );
   const profileId = useTabProfileId(props.profileId);
-  return canOperatePreview ? <HostedBrowserWebview {...props} profileId={profileId} /> : null;
+  const key = props.runtimeTabId;
+  const sharedKey = JSON.stringify([
+    props.threadRef.environmentId,
+    props.threadRef.threadId,
+    props.tabId,
+  ]);
+  const needsHost = canOperatePreview && props.serverDriven && !!navigator.locks;
+  const role = useServerTabHosts((hosts) => hosts.get(key));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep one Electron guest per shared server tab across renderer lifetimes
+  useEffect(() => {
+    if (!needsHost) return;
+    const pathname = window.location.hash.slice(1).split("?")[0] ?? "";
+    const background = !isThreadRoutePathname(pathname, {
+      environmentId: props.threadRef.environmentId,
+      threadId: props.threadRef.threadId,
+    });
+    const release = claimServerTab(
+      sharedKey,
+      navigator.locks,
+      (next) => {
+        useServerTabHosts.setState((hosts) => new Map(hosts).set(key, next), true);
+      },
+      background,
+    );
+    return () => {
+      release();
+      useServerTabHosts.setState((hosts) => {
+        const next = new Map(hosts);
+        next.delete(key);
+        return next;
+      }, true);
+    };
+  }, [key, needsHost, sharedKey, props.threadRef.environmentId, props.threadRef.threadId]);
+  return canOperatePreview && (!needsHost || role === "host") ? (
+    <HostedBrowserWebview {...props} profileId={profileId} />
+  ) : null;
 }
 
 // Latch after hydration: Electron fixes the partition when the guest attaches.

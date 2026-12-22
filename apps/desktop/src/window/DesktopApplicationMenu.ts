@@ -300,6 +300,16 @@ export const make = Effect.gen(function* () {
       {
         label: m(msg({ context: "menu bar title" })`File`),
         submenu: [
+          {
+            label: m(msg("New Window")),
+            accelerator: "CmdOrCtrl+Shift+N",
+            click: () =>
+              runMenuEffect(
+                "new-window",
+                DesktopWindow.DesktopWindow.use((windows) => Effect.asVoid(windows.createMain)),
+              ),
+          },
+          { type: "separator" },
           ...(environment.platform === "darwin"
             ? []
             : [

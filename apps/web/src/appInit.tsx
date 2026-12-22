@@ -32,6 +32,7 @@ import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocati
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
 import { isElectron } from "./env";
+import { isSecondaryWindow } from "./desktopWindow";
 import {
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
@@ -300,7 +301,24 @@ export function startAppServices(): AppRouter {
   startI18n();
   void whenLocaleReady().then(() => startDocumentTitle(router));
   startKeybindingsUpdateToasts();
-  startThreadNotifications(appAtomRegistry, router);
+  if (isElectron && navigator.locks) {
+    // One renderer owns sound, native notifications and the Dock badge until it closes.
+    void navigator.locks.request("t3code:desktop-thread-notifications", () => {
+      const stop = startThreadNotifications(appAtomRegistry, router);
+      return new Promise<void>((resolve) => {
+        window.addEventListener(
+          "pagehide",
+          () => {
+            stop();
+            resolve();
+          },
+          { once: true },
+        );
+      });
+    });
+  } else if (!isSecondaryWindow()) {
+    startThreadNotifications(appAtomRegistry, router);
+  }
   startHostEnvironmentLookup();
   appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
     immediate: true,

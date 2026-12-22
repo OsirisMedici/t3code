@@ -1,3 +1,4 @@
+import { windowStorageKey } from "~/desktopWindow";
 import {
   EMPTY_PULL_REQUEST_DIFF_FOLDS,
   foldAllPullRequestDiffs,
@@ -200,7 +201,7 @@ type ReviewAnnotation = DiffLineAnnotation<ReviewAnnotationGroup>;
 
 const COMMIT_PAGE_SIZE = 10;
 
-const PULL_REQUEST_FILE_TREE_STORAGE_KEY = "t3code.pullRequestFileTreeOpen";
+const PULL_REQUEST_FILE_TREE_STORAGE_KEY = windowStorageKey("t3code.pullRequestFileTreeOpen");
 
 interface DiffSlice {
   readonly source: PullRequestDiffResult;

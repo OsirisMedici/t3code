@@ -1,3 +1,4 @@
+import { windowStorageKey } from "~/desktopWindow";
 import * as Schema from "effect/Schema";
 import { type PointerEvent as ReactPointerEvent, useLayoutEffect } from "react";
 
@@ -34,7 +35,8 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
   readonly setWidth: (width: number) => void;
   readonly handlers: ResizableWidthHandlers;
 } {
-  const { storageKey, defaultWidth, minWidth, maxWidth, edge } = options;
+  const { defaultWidth, minWidth, maxWidth, edge } = options;
+  const storageKey = windowStorageKey(options.storageKey);
 
   const clamp = (value: number): number => {
     if (!Number.isFinite(value)) return defaultWidth;

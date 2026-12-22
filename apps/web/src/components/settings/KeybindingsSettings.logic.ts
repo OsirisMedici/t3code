@@ -8,7 +8,6 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import {
-  DEFAULT_RESOLVED_KEYBINDINGS,
   createKeybindingShortcutMatcher,
   ctrlShiftPunctuationKey,
   duplicateSymbolLetterKey,
@@ -19,6 +18,7 @@ import {
 import { foldSearchText } from "@t3tools/shared/path";
 import { mSource, msg, type Msg } from "gt-react";
 
+import { clientDefaultKeybindings } from "../../clientKeybindings";
 import type { MessageResolver } from "../../i18n/messages";
 import {
   formatShortcutKeyParts,
@@ -86,7 +86,7 @@ const CORE_WHEN_VARIABLES = [
 ] as const;
 
 const DEFAULT_WHEN_VARIABLES = new Set<string>(CORE_WHEN_VARIABLES);
-for (const binding of DEFAULT_RESOLVED_KEYBINDINGS) {
+for (const binding of clientDefaultKeybindings) {
   collectWhenIdentifiersFromNode(binding.whenAst, DEFAULT_WHEN_VARIABLES);
 }
 
@@ -173,7 +173,7 @@ function sourceForBinding(binding: ResolvedKeybindingRule): KeybindingSource {
 
   const bindingKey = shortcutToKeybindingInput(binding.shortcut);
   const bindingWhen = whenAstToExpression(binding.whenAst);
-  const isDefault = DEFAULT_RESOLVED_KEYBINDINGS.some(
+  const isDefault = clientDefaultKeybindings.some(
     (entry) =>
       entry.command === binding.command &&
       shortcutToKeybindingInput(entry.shortcut) === bindingKey &&
@@ -200,18 +200,18 @@ function defaultBindingForBinding(
   // An edited row does not record which default it replaced; a default the command still has,
   // or that is unassigned, cannot be it.
   const findDefault = (matches: (entry: ResolvedKeybindingRule) => boolean) =>
-    DEFAULT_RESOLVED_KEYBINDINGS.find((entry) => matches(entry) && !isBound(entry)) ??
-    DEFAULT_RESOLVED_KEYBINDINGS.find(matches);
+    clientDefaultKeybindings.find((entry) => matches(entry) && !isBound(entry)) ??
+    clientDefaultKeybindings.find(matches);
 
   return (
-    DEFAULT_RESOLVED_KEYBINDINGS.find(
+    clientDefaultKeybindings.find(
       (entry) =>
         entry.command === binding.command &&
         shortcutToKeybindingInput(entry.shortcut) === bindingKey &&
         whenAstToExpression(entry.whenAst) === bindingWhen,
     ) ??
     (bindingWhen === "false"
-      ? DEFAULT_RESOLVED_KEYBINDINGS.find(
+      ? clientDefaultKeybindings.find(
           (entry) =>
             entry.command === binding.command &&
             shortcutToKeybindingInput(entry.shortcut) === bindingKey,
