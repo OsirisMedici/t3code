@@ -2,7 +2,7 @@ import type { AgentCursorTarget } from "@t3tools/contracts";
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import {
   BrowserProfile,
   BrowserProfileId,
@@ -98,6 +98,7 @@ import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import {
   grantPreviewPermissions,
+  pagePainting,
   presentAsChrome,
   ServerBrowserContexts,
 } from "./ServerBrowserContexts.ts";
@@ -201,7 +202,8 @@ const SELECT_MENU_LABEL_LIMIT = 150;
 /**
  * Guards the dropdown select at a viewport point so the trusted press that follows runs page
  * handlers, then is cancelled after them; `pressed` records whether the page cancelled it first.
- * Returns null where the native popup should open, including selects in frames.
+ * Follows same-origin frames; returns null where the native popup should open, including selects
+ * in cross-origin, sandboxed, or rotated and skewed frames.
  */
 const GUARD_SELECT_AT_POINT_SCRIPT = rawAsset("preview/guardSelectAtPoint.raw.js");
 /** Describes a pressed select in viewport CSS px and keeps the offered options. */
@@ -523,6 +525,16 @@ interface ServerTab {
   recordingStart: Promise<Recording> | null;
   captureLock: Promise<void>;
   capturing: number;
+
+  /** Absent for a desktop page, which its window paints. */
+  readonly setPainting: ((painting: boolean) => void) | undefined;
+  painting: boolean;
+  /** When someone last started or stopped to need the page. */
+  neededAt: number;
+  /** Pieces of work on the page now. A page that does not paint never answers a click. */
+  working: number;
+  /** Settles once a page that paints again has caught up. */
+  caughtUp: Promise<unknown>;
 }
 
 interface ServerDownload {
@@ -550,23 +562,13 @@ const SERVER_TAB_LIMIT = 32;
 const BACKGROUND_TAB_RESERVE = 2;
 const AGENT_TAB_IDLE_MS = 30 * 60 * 1000;
 const IDLE_SWEEP_INTERVAL = "1 minute";
+/** Longer than almost every pause between two steps of an agent. */
+const UNWATCHED_PAINT_MS = 2 * 60 * 1000;
 
 const DOWNLOAD_LIMIT = 20;
 const ABORTED_NAVIGATION_DOWNLOAD_WAIT_MS = 5_000;
 const PAGE_CLOSE_GRACE_MS = 5_000;
 const DOWNLOAD_MAX_BYTES = 1024 * 1024 * 1024;
-
-// Cut between grapheme clusters: half an emoji serializes to a lone surrogate escape, which
-// provider JSON parsers reject, and half a flag or joined emoji draws as a different character.
-const cutText = (text: string, limit: number) => {
-  if (text.length <= limit) return text;
-  let kept = "";
-  for (const { segment } of graphemeSegmenter().segment(text)) {
-    if (kept.length + segment.length > limit) break;
-    kept += segment;
-  }
-  return kept;
-};
 
 const tabKey = (threadId: string, tabId: string) => `${threadId}\u0000${tabId}`;
 
@@ -753,8 +755,8 @@ const make = Effect.gen(function* () {
     tab.dialog
       ? {
           type: tab.dialog.type,
-          message: cutText(tab.dialog.message, 4_000),
-          defaultValue: cutText(tab.dialog.defaultValue, 4_000),
+          message: graphemePrefix(tab.dialog.message, 4_000),
+          defaultValue: graphemePrefix(tab.dialog.defaultValue, 4_000),
           ...(tab.dialog.authChallengeId ? { authChallengeId: tab.dialog.authChallengeId } : {}),
         }
       : null;
@@ -1306,10 +1308,14 @@ const make = Effect.gen(function* () {
     if (!desktop) opened.push(() => page.close());
     if (!desktop) await contextsProvider.grantPreviewPermissions(context, page);
     const cdp = await context.newCDPSession(page);
+    // Tried on Linux only. A page that does not draw again after a stop is lost to everyone.
+    const setPainting = desktop || host.platform !== "linux" ? undefined : await pagePainting(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
-    const control = new SessionControl(snapshot.automationOwner ?? null, () =>
-      ServerBrowserPage.invalidateRefs(page),
+    const control = new SessionControl(
+      snapshot.automationOwner ?? null,
+      () => ServerBrowserPage.invalidateRefs(page),
+      (run, agent) => whilePainting(tab, run, agent),
     );
     let pendingFileChooserOffer = Promise.resolve();
     const tab: ServerTab = {
@@ -1382,6 +1388,11 @@ const make = Effect.gen(function* () {
       abortedNavigation: null,
       captureLock: Promise.resolve(),
       capturing: 0,
+      setPainting,
+      painting: true,
+      neededAt: Date.now(),
+      working: 0,
+      caughtUp: Promise.resolve(),
     };
     if (!desktop)
       cdp.on("Fetch.authRequired", (event) =>
@@ -2118,6 +2129,45 @@ const make = Effect.gen(function* () {
     for (const tab of idleAgentTabs()) if (tab.desktop === null) dropTab(tab, true);
   };
 
+  const needsPainting = (tab: ServerTab) =>
+    tab.working > 0 || tab.recording !== null || [...tab.viewers].some((viewer) => !viewer.paused);
+
+  const syncPainting = (tab: ServerTab) => {
+    tab.neededAt = Date.now();
+    if (tab.painting || !needsPainting(tab)) return;
+    tab.painting = true;
+    tab.setPainting?.(true);
+    tab.caughtUp = ServerBrowserPage.catchUp(tab.page, tab.cdp);
+  };
+
+  // A headless page paints on the CPU whether or not anyone sees it, so an unwatched one stops.
+  // Every sweep says so again, so a stop that got lost does not last.
+  const stopUnwatchedTabs = () => {
+    const cutoff = Date.now() - UNWATCHED_PAINT_MS;
+    for (const tab of tabs.values()) {
+      if (!tab.setPainting || needsPainting(tab) || tab.neededAt > cutoff) continue;
+      tab.painting = false;
+      tab.setPainting(false);
+    }
+  };
+
+  const whilePainting = async <A>(
+    tab: ServerTab,
+    run: () => Promise<A>,
+    agent: boolean,
+  ): Promise<A> => {
+    tab.working += 1;
+    syncPainting(tab);
+    try {
+      // `run` then checks that the request has time left and the tab still the same owner.
+      if (agent && !tab.dialog) await tab.caughtUp;
+      return await run();
+    } finally {
+      tab.working -= 1;
+      syncPainting(tab);
+    }
+  };
+
   const latestThreadTab = (threadId: string, agentSessionId?: string) => {
     const threadTabs = [...tabs.values()].filter((tab) => tab.threadId === threadId);
     return (
@@ -2417,11 +2467,14 @@ const make = Effect.gen(function* () {
     url: string,
     readiness: "load" | "domContentLoaded" | "none",
     timeout: number,
+    startedAt = performance.now(),
   ) => {
     tab.pendingInitialRequestUrl = null;
-    const startedAt = performance.now();
     const remaining = () => Math.max(1, timeout - (performance.now() - startedAt));
-    await leaveBusyPage(tab, tab.cdp, timeout / 2);
+    await leaveBusyPage(tab, tab.cdp, remaining() / 2);
+    // Chromium would still open the page, although the agent hears that it did not.
+    if (performance.now() - startedAt >= timeout)
+      throw new DOMException("This navigation expired before it could start.", "TimeoutError");
     const navigation = settleOnAuth(tab, () =>
       tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" }),
     );
@@ -3240,13 +3293,13 @@ const make = Effect.gen(function* () {
     for (const step of mutableSteps) {
       if (sizeOf() <= MAX_BATCH_RESULT_BYTES) break;
       if (step.snapshot && step.snapshot.length > 1_000) {
-        step.snapshot = `${cutText(step.snapshot, 1_000)}…`;
+        step.snapshot = `${graphemePrefix(step.snapshot, 1_000)}…`;
         omitted.push(`step ${step.index} snapshot truncated`);
       }
       if (sizeOf() > MAX_BATCH_RESULT_BYTES && step.value !== undefined) {
         const text = JSON.stringify(step.value);
         if (text.length > 1_000) {
-          step.value = `${cutText(text, 1_000)}…`;
+          step.value = `${graphemePrefix(text, 1_000)}…`;
           omitted.push(`step ${step.index} value truncated`);
         }
       }
@@ -3256,7 +3309,7 @@ const make = Effect.gen(function* () {
         2_000,
         copy.changes.length - (sizeOf() - MAX_BATCH_RESULT_BYTES) - 200,
       );
-      copy.changes = `${cutText(copy.changes, budget)}…`;
+      copy.changes = `${graphemePrefix(copy.changes, budget)}…`;
       omitted.push(`changes after ${budget} characters`);
     }
     if (sizeOf() > MAX_BATCH_RESULT_BYTES && typeof copy.accessibilityTree === "string") {
@@ -3264,7 +3317,7 @@ const make = Effect.gen(function* () {
         2_000,
         copy.accessibilityTree.length - (sizeOf() - MAX_BATCH_RESULT_BYTES) - 200,
       );
-      copy.accessibilityTree = `${cutText(copy.accessibilityTree, budget)}…`;
+      copy.accessibilityTree = `${graphemePrefix(copy.accessibilityTree, budget)}…`;
       omitted.push(`accessibilityTree after ${budget} characters`);
     }
     return omitted.length > 0 ? { ...copy, omitted } : copy;
@@ -3398,12 +3451,12 @@ const make = Effect.gen(function* () {
             break;
           case "press":
             await recordAction(tab, "press", () =>
-              ServerBrowserPage.press(tab.page, step as PreviewAutomationPressInput),
+              ServerBrowserPage.press(tab.page, step as PreviewAutomationPressInput, stepTimeout),
             );
             break;
           case "scroll":
             await recordAction(tab, "scroll", () =>
-              ServerBrowserPage.scroll(tab.page, step as PreviewAutomationScrollInput),
+              ServerBrowserPage.scroll(tab.page, step as PreviewAutomationScrollInput, stepTimeout),
             );
             break;
           case "waitFor":
@@ -3546,16 +3599,21 @@ const make = Effect.gen(function* () {
     request: PreviewAutomationRequest,
     deadlineMs: number,
   ) => {
-    const input = request.input;
+    // One deadline for the whole action. Time spent queued behind other work, or waiting for a page
+    // that wakes up, counts against it.
+    const timeoutMs = Math.max(1, Math.floor(deadlineMs - performance.now()));
+    const input: unknown = { ...(request.input as object), timeoutMs };
     switch (request.operation) {
       case "navigate": {
-        const navigateInput = input as PreviewAutomationNavigateInput;
+        const navigateInput = request.input as PreviewAutomationNavigateInput;
         await recordAction(tab, "navigate", () =>
           navigate(
             tab,
             resolveNavigationUrl(navigateInput),
             navigateInput.readiness ?? "load",
             navigateInput.timeoutMs ?? request.timeoutMs,
+            // When the request came in.
+            deadlineMs - request.timeoutMs,
           ),
         );
         return statusWithTitle(tab, request.agentSessionId);
@@ -3652,17 +3710,16 @@ const make = Effect.gen(function* () {
         const loadError = loadErrorOf(tab);
         return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
       }
-      case "click": {
-        const clickInput = {
-          ...(input as PreviewAutomationClickInput),
-          timeoutMs: Math.max(1, Math.floor(deadlineMs - performance.now())),
-        };
+      case "click":
         return runActionWithChanges(tab, input, deadlineMs, () =>
           recordAction(tab, "click", () =>
-            ServerBrowserPage.click(tab.page, clickInput, pointerFor(tab)),
+            ServerBrowserPage.click(
+              tab.page,
+              input as PreviewAutomationClickInput,
+              pointerFor(tab),
+            ),
           ),
         );
-      }
       case "hover":
         return runActionWithChanges(tab, input, deadlineMs, () =>
           recordAction(tab, "hover", () =>
@@ -3695,27 +3752,22 @@ const make = Effect.gen(function* () {
             uploadFiles(tab, input as PreviewAutomationUploadInput),
           ),
         );
-      case "type": {
-        const typeInput = {
-          ...(input as PreviewAutomationTypeInput),
-          timeoutMs: Math.max(1, Math.floor(deadlineMs - performance.now())),
-        };
+      case "type":
         return runActionWithChanges(tab, input, deadlineMs, () =>
           recordAction(tab, "type", () =>
-            ServerBrowserPage.type(tab.page, typeInput, pointerFor(tab)),
+            ServerBrowserPage.type(tab.page, input as PreviewAutomationTypeInput, pointerFor(tab)),
           ),
         );
-      }
       case "press":
         return runActionWithChanges(tab, input, deadlineMs, () =>
           recordAction(tab, "press", () =>
-            ServerBrowserPage.press(tab.page, input as PreviewAutomationPressInput),
+            ServerBrowserPage.press(tab.page, input as PreviewAutomationPressInput, timeoutMs),
           ),
         );
       case "scroll":
         return runActionWithChanges(tab, input, deadlineMs, () =>
           recordAction(tab, "scroll", () =>
-            ServerBrowserPage.scroll(tab.page, input as PreviewAutomationScrollInput),
+            ServerBrowserPage.scroll(tab.page, input as PreviewAutomationScrollInput, timeoutMs),
           ),
         );
       case "batch":
@@ -3753,7 +3805,7 @@ const make = Effect.gen(function* () {
         return ServerBrowserPage.evaluate(
           tab.cdp,
           input as PreviewAutomationEvaluateInput,
-          request.timeoutMs,
+          timeoutMs,
         );
       case "waitFor":
         return ServerBrowserPage.waitFor(tab.page, input as PreviewAutomationWaitForInput);
@@ -4022,7 +4074,7 @@ const make = Effect.gen(function* () {
       }
       case "text":
         if (typeof message.text === "string" && message.text.length > 0) {
-          await session.send("Input.insertText", { text: cutText(message.text, 10_000) });
+          await session.send("Input.insertText", { text: graphemePrefix(message.text, 10_000) });
         }
         return;
       case "resize": {
@@ -4348,6 +4400,7 @@ const make = Effect.gen(function* () {
             ...tab.agentCursor,
             sequence: ++pointerSequence,
           });
+        syncPainting(tab);
         tab.viewerAttached?.resolve();
         tab.viewerAttached = null;
         reportLiveTabs();
@@ -4359,6 +4412,7 @@ const make = Effect.gen(function* () {
             viewer.requestedSize = null;
           });
           tab.viewers.delete(viewer);
+          syncPainting(tab);
           try {
             await tab.control.system(async () => {
               if (tab.sizeViewer === viewer) {
@@ -4457,6 +4511,7 @@ const make = Effect.gen(function* () {
           if (viewerClosed || streamPaused === paused) return;
           streamPaused = paused;
           viewer.paused = paused;
+          syncPainting(tab);
           streamGeneration += 1;
           const currentStreamGeneration = streamGeneration;
           if (paused) {
@@ -4652,10 +4707,10 @@ const make = Effect.gen(function* () {
     ),
     Effect.forkScoped,
   );
-  yield* Effect.sync(closeIdleAgentTabs).pipe(
-    Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)),
-    Effect.forkScoped,
-  );
+  yield* Effect.sync(() => {
+    closeIdleAgentTabs();
+    stopUnwatchedTabs();
+  }).pipe(Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)), Effect.forkScoped);
   const environmentId = yield* environment.getEnvironmentId;
   const hostSession = broker
     .connect(
