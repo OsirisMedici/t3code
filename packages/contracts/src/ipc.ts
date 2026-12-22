@@ -1131,6 +1131,7 @@ export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
 export interface DesktopBridge {
+  readonly windowId?: string;
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
   chooseCustomFrontend?: () => Promise<void>;

@@ -201,10 +201,12 @@ export default defineConfig({
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pick-preload.ts"],
-      plugins: [pageWorldFunction()],
+      plugins: [pageWorldFunction(), checkDesktopImports()],
       deps: {
         alwaysBundle: (id) =>
-          id === "@t3tools/shared/keybindingMatching" || id === "@t3tools/shared/agentCursorDom",
+          id === "@t3tools/shared/keybindingMatching" ||
+          id === "@t3tools/shared/agentCursor" ||
+          id === "@t3tools/shared/agentCursorDom",
       },
     },
     {

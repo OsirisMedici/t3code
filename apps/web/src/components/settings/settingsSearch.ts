@@ -8,13 +8,13 @@ import {
   sourceControlClients,
   type SourceControlDefinition,
 } from "@t3tools/client-runtime/source-control-clients";
-import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { clientDefaultKeybindings } from "../../clientKeybindings";
 import * as Schema from "effect/Schema";
 import { mSource, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
-import { commandLabel } from "./KeybindingsSettings.logic";
+import { commandLabel, shortcutToKeybindingInput } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
 export type SettingsPath =
@@ -218,9 +218,9 @@ const untranslated = ((message) => message) as MessageResolver;
 const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right) =>
   commandLabel(left).localeCompare(commandLabel(right)),
 ).map((command) => {
-  const defaultKeys = DEFAULT_KEYBINDINGS.filter((binding) => binding.command === command).map(
-    (binding) => binding.key,
-  );
+  const defaultKeys = clientDefaultKeybindings
+    .filter((binding) => binding.command === command)
+    .map((binding) => shortcutToKeybindingInput(binding.shortcut));
   return {
     id: keybindingSearchAnchorId(command),
     title: commandLabel(command, untranslated),

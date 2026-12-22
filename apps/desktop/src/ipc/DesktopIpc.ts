@@ -122,7 +122,11 @@ export const make = (
                     return yield* new DesktopIpcUntrustedSenderError({ channel });
                   }
                   return yield* handler(raw, event);
-                }).pipe(Effect.annotateLogs({ channel }), Effect.withSpan("desktop.ipc.invoke")),
+                }).pipe(
+                  Effect.provideService(ElectronWindow.IpcSender, event.sender),
+                  Effect.annotateLogs({ channel }),
+                  Effect.withSpan("desktop.ipc.invoke"),
+                ),
               ),
             );
           },
@@ -161,6 +165,7 @@ export const make = (
                   }
                   return yield* handler();
                 }).pipe(
+                  Effect.provideService(ElectronWindow.IpcSender, event.sender),
                   Effect.annotateLogs({ channel }),
                   trace
                     ? Effect.withSpan("desktop.ipc.invokeSync", { attributes: { channel } })
@@ -192,7 +197,8 @@ export const layer = (ipcMain: DesktopIpcMain) =>
           electronWindow.main,
           (main) =>
             Option.isSome(main) &&
-            main.value.webContents.id === event.sender.id &&
+            main.value.webContents === event.sender &&
+            event.senderFrame != null &&
             main.value.webContents.mainFrame === event.senderFrame,
         ),
       );

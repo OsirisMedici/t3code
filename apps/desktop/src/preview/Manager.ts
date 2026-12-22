@@ -624,7 +624,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
   const annotationThemeRef = yield* Ref.make(DEFAULT_ANNOTATION_THEME);
   const annotationSendEnabled = new Map<string, boolean>();
-  const mainWindowRef = yield* Ref.make<Option.Option<BrowserWindow>>(Option.none());
+  const appWindows = new Map<Electron.WebContents, BrowserWindow>();
+  const tabOwners = new Map<string, Electron.WebContents>();
   const tabsRef = yield* SynchronizedRef.make<ReadonlyMap<string, PreviewTabState>>(new Map());
   const attachedRef = yield* Ref.make<ReadonlyMap<number, ManagedListeners>>(new Map());
   const listenersRef = yield* Ref.make<ReadonlySet<Listener>>(new Set());
@@ -651,7 +652,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   let pendingRecording: PendingRecording | null = null;
   const displayMediaHandlerSessions = new WeakSet<Session>();
   let frameCaptureWindowOpen = true;
-  let currentMainWindow: BrowserWindow | undefined;
   /** Guests this window's toolbar, shortcut or mouse buttons are leaving, until the navigation starts or the page blocks it. */
   const leavingGuests = new Set<number>();
   let mainWindowCleanupFiber: Fiber.Fiber<void, never> | undefined;
@@ -752,9 +752,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
   });
   const setFrameCaptureBackgroundThrottling = Effect.fnUntraced(function* (enabled: boolean) {
-    const mainWindow = yield* Ref.get(mainWindowRef);
-    if (Option.isNone(mainWindow)) return;
-    yield* setWindowBackgroundThrottling(mainWindow.value, enabled);
+    for (const window of appWindows.values()) yield* setWindowBackgroundThrottling(window, enabled);
   });
   const setFrameCaptureWebContentsBackgroundThrottling = Effect.fnUntraced(function* (
     wc: Electron.WebContents,
@@ -1357,7 +1355,9 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
               detail: m(msg("Changes you made may not be saved.")),
             },
             // A box owned by the host window took no mouse input on Windows.
-            hostPlatform === "win32" ? undefined : currentMainWindow,
+            hostPlatform === "win32" || !wc.hostWebContents
+              ? undefined
+              : appWindows.get(wc.hostWebContents),
           )
           .pipe(
             Effect.map((response) => response === 0),
@@ -1643,7 +1643,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       contents.setIgnoreMenuShortcuts(
         !(
           isPreviewEditingShortcut(input, hostPlatform) ||
-          isPreviewSettingsShortcut(input, hostPlatform)
+          isPreviewSettingsShortcut(input, hostPlatform) ||
+          (input.shift &&
+            !input.alt &&
+            !input.isAutoRepeat &&
+            !input.isComposing &&
+            input.code === "KeyN" &&
+            (hostPlatform === "darwin"
+              ? input.meta && !input.control
+              : input.control && !input.meta))
         ) || !holdsKeyboardFocus(contents),
       );
     };
@@ -1845,12 +1853,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         if (sessions.size > 0) {
           yield* setWindowBackgroundThrottling(window, false);
         }
-        yield* Ref.set(mainWindowRef, Option.some(window));
-        currentMainWindow = window;
+        const host = window.webContents;
+        if (appWindows.has(host)) return [undefined, sessions] as const;
+        appWindows.set(host, window);
         frameCaptureWindowOpen = true;
         window.once("closed", () => {
-          if (currentMainWindow !== window) return;
-          currentMainWindow = undefined;
+          appWindows.delete(host);
+          for (const [tabId, owner] of tabOwners) {
+            if (owner === host) runFork(closeTab(tabId).pipe(Effect.ignore));
+          }
+          if (appWindows.size > 0) return;
           frameCaptureWindowOpen = false;
           mainWindowCleanupFiber = runFork(
             Effect.all([closeAllPictureInPicture(), stopAllRecordings()], {
@@ -1944,6 +1956,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       ] as const;
     });
     if (Option.isNone(tab)) return;
+    tabOwners.delete(tabId);
     const closedTab = tab.value;
     if (closedTab.serverTab) {
       browserHost.setShown(closedTab.serverTab, undefined);
@@ -2000,6 +2013,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     tabId: string,
     webContentsId: number,
     expectedGeneration: number | undefined,
+    senderId?: number,
   ) {
     const tab = (yield* SynchronizedRef.get(tabsRef)).get(tabId);
     if (
@@ -2010,15 +2024,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       return yield* new PreviewTabNotFoundError({ tabId });
     }
     const wc = webContents.fromId(webContentsId);
-    const mainWindow = yield* Ref.get(mainWindowRef);
+    const host = wc?.hostWebContents;
     if (
       !wc ||
       wc.isDestroyed() ||
       wc.getType() !== "webview" ||
-      (Option.isSome(mainWindow) && wc.hostWebContents !== mainWindow.value.webContents)
+      ((senderId !== undefined || appWindows.size > 0) &&
+        (!host || !appWindows.has(host) || (senderId !== undefined && host.id !== senderId))) ||
+      (tabOwners.has(tabId) && tabOwners.get(tabId) !== host)
     ) {
       return yield* new PreviewWebContentsNotFoundError({ tabId, webContentsId });
     }
+    if (host && appWindows.has(host)) tabOwners.set(tabId, host);
     yield* rendererHistory.register(wc, { surface: "preview", tabId });
     const attached = yield* Ref.get(attachedRef);
     const annotationTheme = yield* Ref.get(annotationThemeRef);
@@ -2149,11 +2166,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const registerWebview = Effect.fn("PreviewManager.registerWebview")(function* (
     tabId: string,
     webContentsId: number,
+    senderId?: number,
   ) {
     const expectedGeneration = tabLifecycleGenerations.get(tabId);
     return yield* withTabLifecycleLock(
       tabId,
-      registerWebviewUnlocked(tabId, webContentsId, expectedGeneration),
+      registerWebviewUnlocked(tabId, webContentsId, expectedGeneration, senderId),
     );
   });
 
@@ -2584,14 +2602,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           if (decoded.value.sessionId !== voice.sessionId) return;
           runFork(
             Effect.gen(function* () {
-              const window = yield* Ref.get(mainWindowRef);
-              if (Option.isNone(window) || window.value.isDestroyed()) return;
+              const host = wc.hostWebContents;
+              if (!host || !appWindows.has(host) || host.isDestroyed()) return;
               yield* attempt({ operation: "annotationVoice.forward", tabId }, () =>
-                window.value.webContents.send(
-                  PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL,
-                  tabId,
-                  decoded.value,
-                ),
+                host.send(PREVIEW_ANNOTATION_VOICE_EVENT_CHANNEL, tabId, decoded.value),
               ).pipe(Effect.ignore);
             }),
           );
@@ -4161,6 +4175,7 @@ export class PreviewManager extends Context.Service<
     readonly registerWebview: (
       tabId: string,
       webContentsId: number,
+      senderId?: number,
     ) => Effect.Effect<void, PreviewManagerError>;
     readonly prepareWebview: (webContents: Electron.WebContents) => Effect.Effect<void>;
     readonly navigate: (tabId: string, url: string) => Effect.Effect<void, PreviewManagerError>;

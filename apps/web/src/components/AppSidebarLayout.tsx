@@ -1,3 +1,4 @@
+import { windowStorageKey } from "~/desktopWindow";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -480,7 +481,7 @@ export function AppSidebarLayout({
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         data-window-fullscreen={isWindowFullscreen ? "" : undefined}
-        storageKey="chat_thread_sidebar_open"
+        storageKey={windowStorageKey("chat_thread_sidebar_open")}
         style={sidebarProviderStyle}
       >
         {showSidebar ? (

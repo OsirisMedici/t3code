@@ -12,6 +12,7 @@ import * as DesktopIpc from "./DesktopIpc.ts";
 it.effect("answers only the main window's top frame", () =>
   Effect.gen(function* () {
     const mainFrame = {};
+    const sender = { id: 1, mainFrame };
     const invoke = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
     const sync = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
     const ipc = yield* DesktopIpc.DesktopIpc.pipe(
@@ -25,7 +26,7 @@ it.effect("answers only the main window's top frame", () =>
           Layer.provide(
             Layer.mock(ElectronWindow.ElectronWindow, {
               main: Effect.succeedSome({
-                webContents: { id: 1, mainFrame },
+                webContents: sender,
               } as unknown as Electron.BrowserWindow),
             }),
           ),
@@ -43,8 +44,8 @@ it.effect("answers only the main window's top frame", () =>
     yield* ipc.handleSync({ channel: "token-sync", handler: () => Effect.succeed("secret") });
 
     const senders = {
-      app: { sender: { id: 1 }, senderFrame: mainFrame },
-      appSubframe: { sender: { id: 1 }, senderFrame: {} },
+      app: { sender, senderFrame: mainFrame },
+      appSubframe: { sender, senderFrame: {} },
       previewGuest: { sender: { id: 2 }, senderFrame: {} },
     };
     const results: Record<string, unknown> = {};

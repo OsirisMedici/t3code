@@ -1,3 +1,4 @@
+import { secondaryWindowId } from "./desktopWindow";
 import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
@@ -1649,15 +1650,21 @@ function logicalProjectDraftKey(logicalProjectKey: string): string {
 }
 
 const GROUP_DRAFT_KEY_SEPARATOR = "\ngroup:";
+const WINDOW_DRAFT_KEY_SEPARATOR = "\nwindow:";
 
 /**
  * The key a project's draft is mapped under. A group draft has its own key, so a logical project
  * keeps one ordinary draft and one draft for each group.
  */
 function draftMappingKey(logicalProjectKey: string, groupId: string | undefined): string {
-  return groupId === undefined
-    ? logicalProjectKey
-    : `${logicalProjectKey}${GROUP_DRAFT_KEY_SEPARATOR}${groupId}`;
+  const key =
+    groupId === undefined
+      ? logicalProjectKey
+      : `${logicalProjectKey}${GROUP_DRAFT_KEY_SEPARATOR}${groupId}`;
+  // Share draft contents across windows, but never reuse another window's empty draft.
+  return secondaryWindowId === null
+    ? key
+    : `${key}${WINDOW_DRAFT_KEY_SEPARATOR}${secondaryWindowId}`;
 }
 
 export function composerTargetKey(target: ScopedThreadRef | DraftId): string {
@@ -2186,8 +2193,12 @@ function normalizePersistedDraftThreads(
       const parsedThreadRef = parseScopedThreadKey(threadKeyOrId);
       const threadKey = normalizeLegacyComposerStorageKey(threadKeyOrId);
       logicalProjectDraftThreadKeyByLogicalProjectKey[logicalProjectKey] = threadKey;
-      // A group draft's key is not its logical project key, so it repairs no draft.
-      if (logicalProjectKey.includes(GROUP_DRAFT_KEY_SEPARATOR)) continue;
+      // Scoped mapping keys are not logical project keys and cannot repair legacy drafts.
+      if (
+        logicalProjectKey.includes(GROUP_DRAFT_KEY_SEPARATOR) ||
+        logicalProjectKey.includes(WINDOW_DRAFT_KEY_SEPARATOR)
+      )
+        continue;
       const existingDraftThread = draftThreadsByThreadKey[threadKey];
       if (parsedThreadRef) {
         environmentIdByThreadId.set(parsedThreadRef.threadId, parsedThreadRef.environmentId);

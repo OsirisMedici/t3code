@@ -1,3 +1,4 @@
+import { isSecondaryWindow } from "~/desktopWindow";
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { recordPace } from "../components/usage/usagePace";
 import { environmentPresentations } from "../state/presentation";
@@ -260,7 +261,7 @@ function RootRouteBranch() {
         >
           {appHosts}
           <UsagePaceObserver />
-          {primaryEnvironmentAuthenticated ? (
+          {primaryEnvironmentAuthenticated && !isSecondaryWindow() ? (
             <EventRouter skipInitialBootstrapNavigation={returningFromWelcome} />
           ) : null}
           {appShell}

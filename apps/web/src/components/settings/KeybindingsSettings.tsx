@@ -35,10 +35,7 @@ import {
   type ServerRemoveKeybindingInput,
   type ServerUpsertKeybindingInput,
 } from "@t3tools/contracts";
-import {
-  mergeWithDefaultKeybindings,
-  parseKeybindingWhenExpression,
-} from "@t3tools/shared/keybindings";
+import { parseKeybindingWhenExpression } from "@t3tools/shared/keybindings";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -46,6 +43,7 @@ import {
 
 import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
+import { mergeClientKeybindings, serverDefaultKey } from "../../clientKeybindings";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { cn } from "../../lib/utils";
 import { serverEnvironment } from "../../state/server";
@@ -748,7 +746,7 @@ function keybindingRowDraftReducer(
 function rowKeybindingTarget(row: KeybindingRow): ServerRemoveKeybindingInput {
   return {
     command: row.command,
-    key: row.key,
+    key: row.source === "Default" ? serverDefaultKey(row.command, row.key) : row.key,
     ...(row.when.trim().length > 0 ? { when: row.when } : {}),
   };
 }
@@ -1511,7 +1509,7 @@ function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
   const serverKeybindings = useSettingsScope().environment?.serverConfig?.keybindings;
   const m = useMessages();
-  const merged = mergeWithDefaultKeybindings(serverKeybindings ?? []);
+  const merged = mergeClientKeybindings(serverKeybindings ?? []);
   return {
     commandOptions: buildKeybindingCommandOptions(merged, m),
     allRows: buildKeybindingRows(merged, navigator.platform, sendShortcut, m),
@@ -1683,7 +1681,7 @@ export function KeybindingsSettingsPanel() {
     if (!row.defaultKey) return;
     saveKeybinding({
       command: row.command,
-      key: row.defaultKey,
+      key: serverDefaultKey(row.command, row.defaultKey),
       when: row.defaultWhen.trim().length > 0 ? row.defaultWhen : undefined,
       replace: {
         command: row.command,

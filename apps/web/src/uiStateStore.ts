@@ -1,10 +1,11 @@
+import { isSecondaryWindow, windowStorageKey } from "~/desktopWindow";
 import { Debouncer } from "@tanstack/react-pacer";
 import { EnvironmentId, PullRequestMergeMethod } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { normalizeProjectPathForComparison } from "@t3tools/client-runtime/state/projects";
 
-export const PERSISTED_STATE_KEY = "t3code:ui-state:v1";
+export const PERSISTED_STATE_KEY = windowStorageKey("t3code:ui-state:v1");
 const isEnvironmentId = Schema.is(EnvironmentId);
 const LEGACY_PERSISTED_STATE_KEYS = [
   "t3code:renderer-state:v8",
@@ -172,6 +173,7 @@ function readPersistedState(): UiState | null {
   try {
     const raw = window.localStorage.getItem(PERSISTED_STATE_KEY);
     if (!raw) {
+      if (isSecondaryWindow()) return initialState;
       for (const legacyKey of LEGACY_PERSISTED_STATE_KEYS) {
         const legacyRaw = window.localStorage.getItem(legacyKey);
         if (!legacyRaw) {
@@ -212,7 +214,7 @@ export function persistState(state: UiState): boolean {
   } catch {
     return false;
   }
-  if (!legacyKeysCleanedUp) {
+  if (!legacyKeysCleanedUp && !isSecondaryWindow()) {
     try {
       legacyKeysCleanedUp = true;
       for (const legacyKey of LEGACY_PERSISTED_STATE_KEYS) {

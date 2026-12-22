@@ -178,7 +178,15 @@ describe("DesktopSettings", () => {
 
         yield* Effect.exit(settings.load);
         yield* Effect.exit(
-          settings.setMainWindowBounds({ x: 10, y: 20, width: 900, height: 600 }, false),
+          settings.setAppWindows([
+            {
+              id: "main",
+              bounds: { x: 10, y: 20, width: 900, height: 600 },
+              isMaximized: false,
+              isFullScreen: false,
+              route: "",
+            },
+          ]),
         );
 
         const persisted = yield* decodeDesktopSettingsPatch(
@@ -202,7 +210,15 @@ describe("DesktopSettings", () => {
         );
 
         assert.isFalse((yield* settings.load).localEnvironmentEnabled);
-        yield* settings.setMainWindowBounds({ x: 10, y: 20, width: 800, height: 600 }, false);
+        yield* settings.setAppWindows([
+          {
+            id: "main",
+            bounds: { x: 10, y: 20, width: 800, height: 600 },
+            isMaximized: false,
+            isFullScreen: false,
+            route: "",
+          },
+        ]);
         assert.include(
           yield* fileSystem.readFileString(environment.desktopSettingsPath),
           `"localEnvironmentEnabled":false`,
@@ -218,7 +234,15 @@ describe("DesktopSettings", () => {
         const fileSystem = yield* FileSystem.FileSystem;
         const settings = yield* DesktopAppSettings.DesktopAppSettings;
 
-        yield* settings.setMainWindowBounds({ x: -1200, y: 40, width: 400, height: 360 }, true);
+        yield* settings.setAppWindows([
+          {
+            id: "main",
+            bounds: { x: -1200, y: 40, width: 400, height: 360 },
+            isMaximized: true,
+            isFullScreen: false,
+            route: "",
+          },
+        ]);
         yield* settings.setServerExposureMode("network-accessible");
 
         const persisted = yield* decodeDesktopSettingsPatch(
@@ -236,6 +260,7 @@ describe("DesktopSettings", () => {
         }).pipe(Effect.provide(DesktopAppSettings.layer));
         assert.deepEqual(restored.mainWindowBounds, persisted.mainWindowBounds);
         assert.isTrue(restored.mainWindowMaximized);
+        assert.deepEqual(restored.appWindows, (yield* settings.get).appWindows);
       }),
     ),
   );
@@ -255,6 +280,7 @@ describe("DesktopSettings", () => {
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
           mainWindowMaximized: false,
+          appWindows: [],
           serverExposureMode: "local-only",
           tailscaleServeEnabled: false,
           tailscaleServePort: 443,
@@ -285,6 +311,7 @@ describe("DesktopSettings", () => {
           localEnvironmentEnabled: true,
           mainWindowBounds: null,
           mainWindowMaximized: false,
+          appWindows: [],
           serverExposureMode: "local-only",
           tailscaleServeEnabled: false,
           tailscaleServePort: 443,
