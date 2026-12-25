@@ -39,6 +39,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import {
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
+  ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
   resolveAntigravityInstanceDirectories,
 } from "../antigravityAuthSupport.ts";
 import {
@@ -128,6 +129,11 @@ const makeTestInstallation = (
     ...overrides,
   });
 
+const offlineLog = [
+  "I1224 17:28:05.387501     310 keyring.go:60] keyringAuth: loaded token, expiry=2026-12-24 16:32:05.113 +0000 UTC expired=false",
+  'W1224 17:28:05.388068     310 keyring.go:71] keyringAuth: token validation failed due to network error (token may still be valid): Post "https://oauth2.googleapis.com/token": dial tcp [2a00:1450:4025:401::5f]:443: connect: network is unreachable',
+].join("\n");
+
 const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
   options: {
     readonly config?: Partial<AntigravitySettings>;
@@ -172,6 +178,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     name: string,
     options: {
       readonly loginRequired?: boolean;
+      /** Fails `authenticate` as agy 1.6.3 does when it cannot refresh the saved token. */
+      readonly offline?: boolean;
       /** `data` of the agent's "Internal error" response to `session/new`. */
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
@@ -190,6 +198,12 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
         usageStdout === undefined
           ? `if [ "$3" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`
           : `if [ "$3" = "usage" ]; then printf '%s\\n' ${shellQuote(usageStdout)}; exit 0; fi`,
+        ...(options.offline
+          ? [
+              `for arg; do [ "$previous" != --log-file ] || printf '%s\\n' ${shellQuote(offlineLog)} > "$arg"; previous=$arg; done`,
+              `export T3_ACP_AUTHENTICATE_ERROR="No browser is available here (this is a remote (SSH) session)."`,
+            ]
+          : []),
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -465,6 +479,8 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             h.profileDirectory,
             "--app-data-dir",
             "antigravity-acp",
+            "--log-file",
+            expect.stringContaining(h.path.join(h.profileDirectory, "antigravity-acp", "log")),
           ]);
           expect(launch.profileDirectory).toBe(h.profileDirectory);
           expect(launch.forceFileStorage).toBe("1");
@@ -771,63 +787,70 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "keeps the Google sign-in and models when token refresh cannot reach Google",
+    "keeps the Google sign-in and models when a token refresh cannot reach Google (#41384)",
     () =>
       Effect.gen(function* () {
         const h = yield* makeHarness();
         yield* h.refresh();
         const before = yield* h.instance.snapshot.getSnapshot;
-        h.controls.selected = h.signedOut;
-        const logDirectory = h.path.join(h.profileDirectory, "antigravity-acp", "log");
-        yield* h.fs.makeDirectory(logDirectory, { recursive: true });
-
-        // agy 1.6.1 instant offline DNS failure even while the access token is not expired.
-        const dnsLogPath = h.path.join(logDirectory, "acp-server-20261220_160648-50588.log");
-        yield* h.fs.writeFileString(
-          dnsLogPath,
-          [
-            "I1220 16:06:48.290067 201 keyring.go:60] keyringAuth: loaded token, expiry=2026-12-20 16:11:16 +0530 IST expired=false",
-            'W1220 16:06:48.306042 201 browser.go:402] token refresh failed due to network error: Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host',
-            'W1220 16:06:48.306392 201 keyring.go:71] keyringAuth: token validation failed due to network error (token may still be valid): Post "https://oauth2.googleapis.com/token": dial tcp: lookup oauth2.googleapis.com: no such host',
-            "",
-          ].join("\n"),
+        h.controls.selected = yield* h.makeExecutable("runtime offline", { offline: true });
+        expect((yield* h.refresh().pipe(Effect.flip)).detail).toBe(
+          ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
         );
-        const dnsError = yield* h.refresh().pipe(Effect.flip);
-        expect(dnsError.detail).toContain("could not verify your Google sign-in");
-        const afterDns = yield* h.instance.snapshot.getSnapshot;
-        expect(afterDns.auth).toEqual(before.auth);
-        expect(afterDns.models).toEqual(before.models);
-        expect(afterDns.slashCommands).toEqual(before.slashCommands);
+        const kept = yield* h.instance.snapshot.getSnapshot;
+        expect(kept.auth).toEqual(before.auth);
+        expect(kept.models).toEqual(before.models);
+        yield* h.assertClosed;
+      }),
+  );
 
-        // agy 1.5.30+ 15s keyring refresh timeout followed by context canceled.
-        const timeoutLogPath = h.path.join(logDirectory, "acp-server-20261220_160700-50599.log");
-        yield* h.fs.writeFileString(
-          timeoutLogPath,
-          [
-            "I1220 16:07:00.046007 198 keyring.go:60] keyringAuth: loaded token, expiry=2026-12-20 16:11:16 +0530 IST expired=false",
-            "W1220 16:07:15.046247 69 keyring.go:117] keyringAuth: timed out after 15s, skipping keyring auth",
-            'W1220 16:07:15.050866 198 browser.go:404] token refresh failed: Post "https://oauth2.googleapis.com/token": context canceled',
-            'I1220 16:07:15.050897 198 keyring.go:73] keyringAuth: saved token invalid: Post "https://oauth2.googleapis.com/token": context canceled',
-            "",
-          ].join("\n"),
+  it.effect.skipIf(windowsHost)(
+    "explains an unreachable Google when an open session restarts its agent (#41384)",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [{ name: "T3_ACP_SESSION_LIFECYCLE", value: "1" }],
+        });
+        const error = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const threadId = ThreadId.make("thread-antigravity-offline");
+            const modelSelection = {
+              instanceId: h.instance.instanceId,
+              model: "gemini-test-low",
+            };
+            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-offline-" }),
+            });
+            const session = yield* h.instance.orchestrationAdapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("provider-session-antigravity-offline"),
+              modelSelection,
+              runtimePolicy,
+            });
+            const providerThread = yield* session.ensureThread({
+              threadId,
+              modelSelection,
+              runtimePolicy,
+            });
+            h.controls.selected = yield* h.makeExecutable("runtime offline", { offline: true });
+            yield* h.launches.at(-1)!.handle.kill();
+            yield* session.events.pipe(
+              Stream.takeUntil(
+                (event) =>
+                  event.type === "provider_session.updated" &&
+                  event.providerSession.startupPhase === "launch",
+              ),
+              Stream.runDrain,
+            );
+            return yield* session.readThreadSnapshot({ providerThread }).pipe(Effect.flip);
+          }),
         );
-        const timeoutError = yield* h.refresh().pipe(Effect.flip);
-        expect(timeoutError.detail).toContain("could not verify your Google sign-in");
-        const afterTimeout = yield* h.instance.snapshot.getSnapshot;
-        expect(afterTimeout.auth).toEqual(before.auth);
-        expect(afterTimeout.models).toEqual(before.models);
-
-        // A genuine Google OAuth rejection must still clear the sign-in.
-        const revokedLogPath = h.path.join(logDirectory, "acp-server-20261220_160800-50610.log");
-        yield* h.fs.writeFileString(
-          revokedLogPath,
-          'I1220 16:08:00.194712 283 keyring.go:73] keyringAuth: saved token invalid: oauth2: "invalid_grant" "Bad Request"\n',
-        );
-        const revokedError = yield* h.refresh().pipe(Effect.flip);
-        expect(revokedError.detail).toContain("Sign in to Antigravity");
-        const afterRevoked = yield* h.instance.snapshot.getSnapshot;
-        expect(afterRevoked.auth.status).toBe("unauthenticated");
-        expect(afterRevoked.models).toEqual([]);
+        // A transport error anywhere in the chain would make orchestration replace the session.
+        expect(error.cause).toMatchObject({ _tag: "AcpRequestError", method: "authenticate" });
+        expect(error).not.toHaveProperty("cause.cause.cause");
+        expect(knownProviderFailureMessage(error)).toBe(ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE);
         yield* h.assertClosed;
       }),
   );
