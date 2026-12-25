@@ -31,10 +31,7 @@ export const ANTIGRAVITY_AUTH_BROWSER_MARKER = "__T3_ANTIGRAVITY_AUTH_URL__";
 export const ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE =
   "Sign in to Antigravity in Settings before you continue.";
 export const ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE =
-  "Antigravity could not verify your Google sign-in because Google did not answer. Check your connection and try again.";
-
-const CLI_LOG_NAME = /^acp-server-\d{8}_\d{6}-\d+\.log$/;
-const MAX_CLI_LOG_BYTES = 4 * 1024 * 1024;
+  "Antigravity could not reach Google to verify your sign-in. Check the connection on the machine running T3 Code, then try again.";
 
 const maxAuthorizationUrlLength = 16_384;
 const maxBrowserHelperLineLength =
@@ -183,32 +180,22 @@ export function isAntigravitySignInRequiredError(error: unknown): boolean {
 }
 
 /**
- * The 1.5+ CLI answers `authenticate` identically for no sign-in, a token Google rejected, and a
- * refresh that never reached Google. Only the newest process log distinguishes network failures.
+ * agy gives `authenticate` the same error when it has no sign-in, when Google rejected the saved
+ * one, and when it could not reach Google to refresh it. Only its log says which.
  */
-export const antigravityTokenRefreshUnreachable = Effect.fn("antigravityTokenRefreshUnreachable")(
-  function* (profileDirectory: string) {
+export const antigravitySignInUnverified = Effect.fn("antigravitySignInUnverified")(
+  function* (logFile: string) {
     const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const logDirectory = path.join(profileDirectory, "antigravity-acp", "log");
-    const newest = (yield* fs.readDirectory(logDirectory))
-      .filter((name) => CLI_LOG_NAME.test(name))
-      .toSorted()
-      .at(-1);
-    if (newest === undefined) return false;
-    const logPath = path.join(logDirectory, newest);
-    if (Number((yield* fs.stat(logPath)).size) > MAX_CLI_LOG_BYTES) return false;
-    const verdict = (yield* fs.readFileString(logPath))
-      .split("\n")
-      .findLast(
-        (line) =>
-          line.includes("keyringAuth: timed out after") ||
-          line.includes("keyringAuth: token validation failed due to network error") ||
-          line.includes("token refresh failed due to network error:") ||
-          line.includes("keyringAuth: saved token invalid: "),
-      );
-    // Google's own refusals come from Go's oauth2 package; transport failures do not.
-    return verdict !== undefined && !verdict.includes("keyringAuth: saved token invalid: oauth2:");
+    const log = yield* fs.readFileString(logFile);
+    // A process that failed to authenticate can be asked again, so only its last attempt counts.
+    const attempt = log.slice(Math.max(0, log.lastIndexOf("ACP Request received: authenticate")));
+    // Without a loaded token, a timeout is a blocked keyring and not a failed refresh.
+    return (
+      /^I.* keyring\.go:\d+\] +keyringAuth: loaded token\b/m.test(attempt) &&
+      /^W.* keyring\.go:\d+\] +keyringAuth: (?:token validation failed due to network error|timed out after )/m.test(
+        attempt,
+      )
+    );
   },
   Effect.orElseSucceed(() => false),
 );

@@ -71,7 +71,7 @@ import {
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
-  antigravityTokenRefreshUnreachable,
+  antigravitySignInUnverified,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -627,12 +627,13 @@ export const AntigravityDriver: ProviderDriver<
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
-      profileMcpLogFile?: string,
+      launchLogFile?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
         readonly spawn: AcpSessionRuntime.AcpSpawnInput;
         readonly profileMcpNames: ReadonlyArray<string>;
+        readonly logFile: string | undefined;
       },
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
@@ -684,17 +685,16 @@ export const AntigravityDriver: ProviderDriver<
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
       const logFile =
-        profileMcpLogFile === undefined
+        launchLogFile === undefined
           ? undefined
-          : yield* fileSystem
-              .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
-              .pipe(
-                Effect.as(profileMcpLogFile),
-                Effect.orElseSucceed(() => undefined),
-              );
+          : yield* fileSystem.makeDirectory(path.dirname(launchLogFile), { recursive: true }).pipe(
+              Effect.as(launchLogFile),
+              Effect.orElseSucceed(() => undefined),
+            );
       return {
         executable,
         profileMcpNames,
+        logFile,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,
@@ -757,6 +757,27 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
+    const explainSignInFailure = Effect.fn("AntigravityDriver.explainSignInFailure")(
+      function* (
+        cause: AcpErrors.AcpError,
+        logFile: string | undefined,
+      ): Effect.fn.Return<never, AcpErrors.AcpError, FileSystem.FileSystem> {
+        if (logFile === undefined || !(yield* antigravitySignInUnverified(logFile))) {
+          return yield* cause;
+        }
+        const detail = ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE;
+        // Orchestration replaces the native session when any cause is a transport error, which
+        // `cause` is if agy opened a browser. So this is a request error and leaves `cause` out.
+        return yield* new AcpErrors.AcpRequestError({
+          code: -32603,
+          errorMessage: detail,
+          method: "authenticate",
+          cause: new ProviderSetupError({ instanceId, operation: "runtime", detail }),
+        });
+      },
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
     ): Effect.fn.Return<
@@ -767,12 +788,21 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
-      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
+      // Launches overlap, so each one needs its own log to explain its own sign-in failure.
+      const launchLogFile =
+        profileMcpLogFile ??
+        (yield* random.uuidV4().pipe(
+          Effect.map((id) =>
+            path.join(profileDirectory, "antigravity-acp", "log", `acp-server-t3-${id}.log`),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        ));
+      const { executable, spawn, profileMcpNames, logFile } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
-        profileMcpLogFile,
+        launchLogFile,
       );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
       const runtime = yield* makeAntigravityAcpRuntime({
@@ -801,8 +831,19 @@ export const AntigravityDriver: ProviderDriver<
         }
         return yield* runtime.start();
       });
+      const explained = <A>(launch: Effect.Effect<A, AcpErrors.AcpError>) =>
+        launch.pipe(
+          Effect.catchIf(isAntigravitySignInRequiredError, (cause) =>
+            explainSignInFailure(cause, logFile),
+          ),
+        );
       return {
         ...runtime,
+        // After a restart, one of these launches agy in place of `start`.
+        newSession: (...args) => explained(runtime.newSession(...args)),
+        loadSession: (...args) => explained(runtime.loadSession(...args)),
+        resumeSession: (...args) => explained(runtime.resumeSession(...args)),
+        forkSession: (...args) => explained(runtime.forkSession(...args)),
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>
@@ -810,26 +851,12 @@ export const AntigravityDriver: ProviderDriver<
             ),
           ),
         start: () =>
-          startCompatible().pipe(
-            Effect.catchIf(
-              (cause) =>
-                runtimeInput.onAuthorizationUrl === undefined &&
-                isAntigravitySignInRequiredError(cause),
-              (cause) =>
-                antigravityTokenRefreshUnreachable(profileDirectory).pipe(
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                  Effect.flatMap((unreachable) =>
-                    unreachable
-                      ? Effect.fail(
-                          new AcpErrors.AcpTransportError({
-                            detail: ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
-                            cause,
-                          }),
-                        )
-                      : provider.onAuthRequired.pipe(Effect.andThen(Effect.fail(cause))),
-                  ),
-                ),
+          explained(startCompatible()).pipe(
+            Effect.tapError((cause): Effect.Effect<void> =>
+              runtimeInput.onAuthorizationUrl === undefined &&
+              isAntigravitySignInRequiredError(cause)
+                ? provider.onAuthRequired
+                : Effect.void,
             ),
           ),
       };
@@ -1331,19 +1358,16 @@ export const AntigravityDriver: ProviderDriver<
               instanceId,
               detail: isAntigravitySignInRequiredError(cause)
                 ? "Sign in to Antigravity in provider settings before refreshing models."
-                : cause._tag === "AcpTransportError" &&
-                    cause.detail === ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE
+                : cause._tag === "ProviderSetupError" &&
+                    (cause.operation === "configure" ||
+                      cause.operation === "resolve" ||
+                      cause.operation === "start")
                   ? cause.detail
-                  : cause._tag === "ProviderSetupError" &&
-                      (cause.operation === "configure" ||
-                        cause.operation === "resolve" ||
-                        cause.operation === "start")
-                    ? cause.detail
-                    : cause._tag === "AcpTransportError" &&
-                        isProviderSetupError(cause.cause) &&
-                        cause.cause.operation === "runtime"
-                      ? cause.cause.detail
-                      : refreshFailureDetail(cause),
+                  : (cause._tag === "AcpTransportError" || cause._tag === "AcpRequestError") &&
+                      isProviderSetupError(cause.cause) &&
+                      cause.cause.operation === "runtime"
+                    ? cause.cause.detail
+                    : refreshFailureDetail(cause),
               cause,
             }),
       ),
