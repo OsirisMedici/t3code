@@ -4060,6 +4060,56 @@ it.effect("failed session and browser launches release capacity, as does closing
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect(
+  "a fresh background session can open one tab at capacity without closing another tab",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const broker = yield* Broker.PreviewAutomationBroker;
+        const manager = yield* Manager.PreviewManager;
+        yield* ServerBrowser.ServerBrowser;
+        yield* Effect.yieldNow;
+        const open = (session: string, background = true) =>
+          broker.invoke<PreviewAutomationStatus>({
+            scope: asSession(session),
+            operation: "open",
+            input: { reuseExistingTab: false, open: !background, profileId: "default" },
+          });
+        const list = () => manager.list({ threadId: scope.thread.threadId });
+        for (let index = 0; index < 32; index++) yield* open(`busy-${Math.floor(index / 8)}`);
+        const before = (yield* list()).sessions.map((s) => s.tabId);
+        expect(before).toHaveLength(32);
+        expect(yield* open("busy-0").pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+        expect(yield* open("foreground", false).pipe(Effect.flip)).toMatchObject({
+          reason: "tabLimit",
+        });
+        const first = yield* open("monitor");
+        expect(first.tabs?.find((tab) => tab.tabId === first.tabId)).toMatchObject({
+          profileId: "default",
+          ownedByCaller: true,
+          visible: false,
+        });
+        expect(yield* open("monitor").pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+        const contenders = yield* Effect.all(
+          [open("other-monitor").pipe(Effect.result), open("racing-monitor").pipe(Effect.result)],
+          { concurrency: "unbounded" },
+        );
+        expect(contenders.map((result) => result._tag).sort()).toEqual(["Failure", "Success"]);
+        expect(yield* open("overflow").pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+        yield* broker.invoke({
+          scope: asSession("monitor"),
+          operation: "close",
+          tabId: PreviewTabId.make(first.tabId!),
+          input: {},
+        });
+        yield* open("next-run");
+        const after = (yield* list()).sessions.map((s) => s.tabId);
+        expect(after).toHaveLength(34);
+        expect(after).toEqual(expect.arrayContaining(before));
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a full server takes back the slot of the longest idle agent tab nobody views", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -4470,4 +4520,192 @@ it.live(
         expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.live("keeps one fill-size viewer until control or connection changes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const first = yield* browser.attachViewer(viewerInput(tabId, true));
+      const secondScope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
+        Scope.close(scope, Exit.void),
+      );
+      const second = yield* browser
+        .attachViewer(viewerInput(tabId, true))
+        .pipe(Effect.provideService(Scope.Scope, secondScope));
+      const page = contexts[0]!.page;
+      const firstSize = { width: 720, height: 1000 };
+      const secondSize = { width: 1000, height: 600 };
+      yield* first.input({ type: "resize", ...firstSize });
+      yield* second.input({ type: "resize", ...secondSize });
+      expect(page.viewportSize()).toEqual(firstSize);
+      yield* second.input({ type: "takeControl" });
+      yield* second.input({ type: "resize", ...secondSize });
+      yield* first.input({ type: "resize", width: 750, height: 1100 });
+      expect(page.viewportSize()).toEqual(secondSize);
+      yield* second.input({ type: "releaseControl" });
+      yield* first.input({ type: "resize", ...firstSize });
+      expect(page.viewportSize()).toEqual(secondSize);
+      yield* Scope.close(secondScope, Exit.void);
+      expect(page.viewportSize()).toEqual(firstSize);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("does not let a watching panel resize an explicitly sized viewport", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* broker.invoke({
+        scope,
+        tabId,
+        operation: "resize",
+        input: { mode: "freeform", width: 390, height: 844 },
+      });
+      yield* viewer.input({ type: "resize", width: 720, height: 1000 });
+      expect(contexts[0]!.page.viewportSize()).toEqual({ width: 390, height: 844 });
+      yield* broker.invoke({ scope, tabId, operation: "resize", input: { mode: "fill" } });
+      expect(contexts[0]!.page.viewportSize()).toEqual({ width: 720, height: 1000 });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("executes preview_batch and webmcp end-to-end with ownership guards in real Chromium", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const chromiumBrowser = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      const chromiumContext = yield* Effect.acquireRelease(
+        Effect.promise(() =>
+          chromiumBrowser.newContext({ viewport: { width: 1280, height: 800 } }),
+        ),
+        (launched) => Effect.promise(() => launched.close()),
+      );
+      realContextOverride = chromiumContext;
+      const { browser, broker, tabId } = yield* ready;
+      const page = chromiumContext.pages()[0]!;
+      yield* Effect.promise(() =>
+        page.setContent(`<!doctype html><html><body>
+          <nav><a href="#a">Dashboard</a><a href="#b">Orders</a><a href="#c">Customers</a><a href="#d">Settings</a><a href="#e">Reports</a></nav><h1>Batch Demo</h1>
+          <input id="q" aria-label="Search" />
+          <button id="go">Go</button>
+          <p id="out">Waiting</p>
+          <script>
+            document.getElementById("go").addEventListener("click", () => {
+              document.getElementById("out").textContent = "Result: " + document.getElementById("q").value;
+            });
+            if (document.modelContext) {
+              document.modelContext.registerTool({
+                name: "ping",
+                description: "Returns pong",
+                inputSchema: { type: "object", properties: { msg: { type: "string" } } },
+                execute: (args) => ({ pong: args.msg || "ok" }),
+              });
+            }
+          </script>
+        </body></html>`),
+      );
+
+      // Initial text-only snapshot (no screenshot frame, surfaces webmcpTools).
+      const snap = yield* broker.invoke<Record<string, unknown>>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: { pixelsRequired: false },
+      });
+      expect(snap).not.toHaveProperty("screenshot");
+      expect(snap.webmcpTools).toEqual(["ping"]);
+
+      // Multi-step batch executes locally in one broker call.
+      const batch = yield* broker.invoke<{
+        ok: boolean;
+        completedSteps: number;
+        totalSteps: number;
+        changes?: string;
+        steps: Array<{ action: string; status: string; value?: unknown }>;
+      }>({
+        scope,
+        tabId,
+        operation: "batch",
+        input: {
+          steps: [
+            { action: "type", locator: "#q", text: "northwind", clear: true },
+            { action: "click", locator: "#go" },
+            { action: "waitFor", text: "Result: northwind" },
+            { action: "webmcp", tool: "ping", arguments: { msg: "fast" } },
+          ],
+          readAfter: "diff",
+        },
+      });
+      expect(batch.ok).toBe(true);
+      expect(batch.completedSteps).toBe(4);
+      expect(batch.steps[3]?.value).toEqual({ pong: "fast" });
+      expect(batch.changes).toContain("Result: northwind");
+
+      // stopOnError halts on missing selector and skips remaining steps.
+      const partial = yield* broker.invoke<{
+        ok: boolean;
+        completedSteps: number;
+        failedStepIndex?: number;
+        steps: Array<{ status: string }>;
+      }>({
+        scope,
+        tabId,
+        operation: "batch",
+        input: {
+          steps: [
+            { action: "click", locator: "#does-not-exist", timeoutMs: 150 },
+            { action: "click", locator: "#go" },
+          ],
+          stopOnError: true,
+          readAfter: "none",
+        },
+      });
+      expect(partial.ok).toBe(false);
+      expect(partial.completedSteps).toBe(0);
+      expect(partial.failedStepIndex).toBe(0);
+      expect(partial.steps.map((step) => step.status)).toEqual(["failed", "skipped"]);
+
+      // Ownership guard: human takeover blocks batch and webmcpCall, while webmcpList stays readable.
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const listed = yield* broker.invoke<{ available: boolean; tools: Array<{ name: string }> }>({
+        scope,
+        tabId,
+        operation: "webmcpList",
+        input: {},
+      });
+      expect(listed.available).toBe(true);
+      expect(listed.tools.map((t) => t.name)).toEqual(["ping"]);
+
+      const blockedBatch = yield* broker
+        .invoke<void>({
+          scope,
+          tabId,
+          operation: "batch",
+          input: { steps: [{ action: "click", locator: "#go" }] },
+        })
+        .pipe(Effect.flip);
+      expect(blockedBatch).toMatchObject({
+        _tag: "PreviewAutomationControlInterruptedError",
+        reason: "humanControl",
+      });
+
+      const blockedCall = yield* broker
+        .invoke<void>({
+          scope,
+          tabId,
+          operation: "webmcpCall",
+          input: { name: "ping", arguments: {} },
+        })
+        .pipe(Effect.flip);
+      expect(blockedCall).toMatchObject({
+        _tag: "PreviewAutomationControlInterruptedError",
+        reason: "humanControl",
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
 );

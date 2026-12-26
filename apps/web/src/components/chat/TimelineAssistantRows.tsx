@@ -1,11 +1,18 @@
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
+import { type ReadAloudSource } from "@t3tools/client-runtime/read-aloud";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
+import { readAloudController } from "../../speech/readAloud";
 import {
   clearReadAloudHover,
+  getActiveReadAloudBlockElement,
   hoverReadAloudWord,
   jumpReadAloudOnClick,
+  readableBlockFromTarget,
+  readAloudFromBlock,
   readAloudHighlightRoot,
+  readAloudPickMode,
 } from "../../speech/readAloudHighlight";
+import { useClientSettings } from "../../hooks/useSettings";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
@@ -15,10 +22,10 @@ import {
   agentWorkingDirectories,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
-import { use, useState } from "react";
+import { use, useRef, useState, useSyncExternalStore } from "react";
 import { type ChatMessage } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, LayoutGridIcon, ReplyIcon } from "lucide-react";
+import { GitForkIcon, LayoutGridIcon, PauseIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -38,9 +45,31 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+function buildReadAloudSource(
+  ctx: Pick<
+    import("./timelineRowContext").TimelineRowSharedState,
+    "routeThreadKey" | "threadRef" | "threadTitle"
+  >,
+  messageId: string,
+): ReadAloudSource {
+  return {
+    routeThreadKey: ctx.routeThreadKey,
+    ...(ctx.threadRef
+      ? { environmentId: ctx.threadRef.environmentId, threadId: ctx.threadRef.threadId }
+      : {}),
+    ...(ctx.threadTitle ? { threadTitle: ctx.threadTitle } : {}),
+    messageId,
+  };
+}
+
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
+  const readAloudSettings = useClientSettings((settings) => settings.readAloud);
+  const readAloudState = useSyncExternalStore(
+    readAloudController.subscribe,
+    readAloudController.getSnapshot,
+  );
   // The timeline holds a streaming message's row while only its text grows.
   const liveText = useAssistantMessageText(
     row.message.streaming ? ctx.threadRef : null,
@@ -49,18 +78,149 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const text = liveText ?? row.message.text;
   const readAloudId = `${ctx.routeThreadKey}:${row.message.id}`;
   const emptyResponse = !row.message.streaming && text.trim().length === 0;
+  const readAloudSource = buildReadAloudSource(ctx, row.message.id);
+  const canReadAloud =
+    readAloudSettings.provider !== "off" && !row.message.streaming && text.trim().length > 0;
   const messageText = emptyResponse && !row.suppressEmptyResponse ? gt`(empty response)` : text;
+
+  const rowContainerRef = useRef<HTMLDivElement | null>(null);
+  const contentContainerRef = useRef<HTMLDivElement | null>(null);
+  const [hoveredBlock, setHoveredBlock] = useState<{
+    readonly element: HTMLElement;
+    readonly top: number;
+  } | null>(null);
+
+  const hoveredBlockIsPlaying =
+    hoveredBlock !== null &&
+    readAloudState.id === readAloudId &&
+    readAloudState.status === "playing" &&
+    getActiveReadAloudBlockElement() === hoveredBlock.element;
+
+  const attachReadAloudRoot = (element: HTMLDivElement | null) => {
+    contentContainerRef.current = element;
+    return readAloudHighlightRoot(readAloudId)(element);
+  };
+
+  const handleRowMouseMove = (event: React.MouseEvent<HTMLDivElement>) => {
+    hoverReadAloudWord(readAloudId, event.nativeEvent);
+    if (!canReadAloud) {
+      if (hoveredBlock !== null) setHoveredBlock(null);
+      return;
+    }
+    const content = contentContainerRef.current;
+    const container = rowContainerRef.current;
+    if (!content || !container) return;
+    const block = readableBlockFromTarget(content, event.target, readAloudSettings.skipCodeBlocks);
+    if (!block) return;
+    const top = Math.max(
+      0,
+      Math.round(block.getBoundingClientRect().top - container.getBoundingClientRect().top + 1),
+    );
+    if (hoveredBlock?.element === block && Math.abs(hoveredBlock.top - top) < 2) return;
+    setHoveredBlock({ element: block, top });
+  };
+
+  const handleGutterPlayClick = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.stopPropagation();
+    if (!hoveredBlock) return;
+    if (hoveredBlockIsPlaying) {
+      readAloudController.pause();
+      return;
+    }
+    const pending = readAloudFromBlock(
+      readAloudId,
+      text,
+      readAloudSettings,
+      hoveredBlock.element,
+      readAloudSource,
+    );
+    if (pending)
+      void pending.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
+  };
 
   return (
     <>
-      <div className="relative min-w-0 px-1 py-0.5">
+      <div
+        ref={rowContainerRef}
+        className="relative min-w-0 px-1 py-0.5"
+        onMouseLeave={() => {
+          clearReadAloudHover(readAloudId);
+          setHoveredBlock(null);
+        }}
+      >
+        {canReadAloud && hoveredBlock ? (
+          <button
+            type="button"
+            aria-label={
+              hoveredBlockIsPlaying ? gt`Pause paragraph` : gt`Read aloud from this paragraph`
+            }
+            data-testid="read-aloud-gutter-play"
+            style={{ top: hoveredBlock.top }}
+            onClick={handleGutterPlayClick}
+            className={cn(
+              "absolute -left-7 z-10 hidden size-6 cursor-pointer items-center justify-center rounded-full border shadow-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring sm:flex",
+              hoveredBlockIsPlaying
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-border bg-card text-muted-foreground hover:border-primary hover:text-primary",
+            )}
+          >
+            {hoveredBlockIsPlaying ? (
+              <PauseIcon className="size-3 fill-current" aria-hidden />
+            ) : (
+              <PlayIcon className="size-3 translate-x-px fill-current" aria-hidden />
+            )}
+          </button>
+        ) : null}
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+        {canReadAloud && !row.assistantCopyStreaming ? (
+          <div className="mb-1 flex items-center gap-1.5">
+            <ReadAloudButton
+              id={readAloudId}
+              text={text}
+              source={readAloudSource}
+              environmentId={ctx.activeThreadEnvironmentId}
+              windowsDrivePaths={ctx.windowsDrivePaths}
+              placement="opening"
+            />
+          </div>
+        ) : null}
         <div
           data-thread-find-text="true"
-          ref={readAloudHighlightRoot(readAloudId)}
-          onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
-          onMouseLeave={() => clearReadAloudHover(readAloudId)}
+          data-read-aloud-message={canReadAloud ? "true" : undefined}
+          ref={attachReadAloudRoot}
+          onMouseMove={handleRowMouseMove}
           onClick={(event) => {
+            if (
+              canReadAloud &&
+              readAloudPickMode() &&
+              !event.defaultPrevented &&
+              event.button === 0 &&
+              event.detail <= 1 &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              !event.shiftKey &&
+              event.currentTarget.ownerDocument.defaultView?.getSelection()?.isCollapsed !== false
+            ) {
+              const container = contentContainerRef.current;
+              const block = container
+                ? readableBlockFromTarget(container, event.target, readAloudSettings.skipCodeBlocks)
+                : null;
+              if (block) {
+                const pending = readAloudFromBlock(
+                  readAloudId,
+                  text,
+                  readAloudSettings,
+                  block,
+                  readAloudSource,
+                );
+                if (pending)
+                  void pending.then(() =>
+                    toastReadAloudError(readAloudId, gt`Could not read aloud`),
+                  );
+                return;
+              }
+            }
             const reading = jumpReadAloudOnClick(readAloudId, text, event.nativeEvent);
             if (reading)
               void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
@@ -131,7 +291,22 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             message={row.message}
             showCopyButton={row.showAssistantCopyButton}
             copyStreaming={row.assistantCopyStreaming}
+            alwaysVisible
           />
+        ) : !row.assistantMetaBelow &&
+          !row.message.streaming &&
+          !row.assistantCopyStreaming &&
+          text.trim() ? (
+          <div className="mt-1.5 flex items-center gap-2 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100">
+            <ReadAloudButton
+              id={readAloudId}
+              text={text}
+              source={readAloudSource}
+              environmentId={ctx.activeThreadEnvironmentId}
+              windowsDrivePaths={ctx.windowsDrivePaths}
+              placement="footer"
+            />
+          </div>
         ) : null}
       </div>
     </>
@@ -165,31 +340,70 @@ export function SentMessageTimelineRow({
   row: Extract<TimelineRow, { kind: "sent-message" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  const readAloudId = `${ctx.routeThreadKey}:${row.id}`;
+  const readAloudSource = buildReadAloudSource(ctx, row.id);
 
   return (
     <div className="min-w-0 px-1 py-0.5">
       <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
+      {row.text.trim() ? (
+        <div className="mb-1 flex items-center gap-1.5">
+          <ReadAloudButton
+            id={readAloudId}
+            text={row.text}
+            source={readAloudSource}
+            environmentId={ctx.activeThreadEnvironmentId}
+            windowsDrivePaths={ctx.windowsDrivePaths}
+            placement="opening"
+          />
+        </div>
+      ) : null}
       {/* Sent messages have no message id; citations name their turn item instead. */}
-      <AssistantCitationSource
-        messageId={MessageId.make(row.id)}
-        {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-        itemKey={row.id}
-        request={ctx.citationRequest}
-        listRef={ctx.listRef}
+      <div
+        data-thread-find-text="true"
+        ref={readAloudHighlightRoot(readAloudId)}
+        onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
+        onMouseLeave={() => clearReadAloudHover(readAloudId)}
+        onClick={(event) => {
+          const reading = jumpReadAloudOnClick(readAloudId, row.text, event.nativeEvent);
+          if (reading)
+            void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
+        }}
       >
-        <ChatMarkdown
-          text={row.text}
-          previewMarkdownFences
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
-          skills={ctx.skills}
-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-          onRunShellCommand={ctx.onRunShellCommand}
-          onImageExpand={ctx.onImageExpand}
-        />
-      </AssistantCitationSource>
+        <AssistantCitationSource
+          messageId={MessageId.make(row.id)}
+          {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+          itemKey={row.id}
+          request={ctx.citationRequest}
+          listRef={ctx.listRef}
+        >
+          <ChatMarkdown
+            text={row.text}
+            previewMarkdownFences
+            cwd={ctx.markdownCwd}
+            threadRef={ctx.threadRef ?? undefined}
+            lineBreaks={shouldPreserveAssistantLineBreaks(row.text)}
+            skills={ctx.skills}
+            headingLevelOffset={MESSAGE_HEADING_LEVEL}
+            onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+            onRunShellCommand={ctx.onRunShellCommand}
+            onImageExpand={ctx.onImageExpand}
+          />
+        </AssistantCitationSource>
+      </div>
+      {row.text.trim() ? (
+        <div className="mt-1.5 flex items-center gap-2 text-xs tabular-nums">
+          <ReadAloudButton
+            id={readAloudId}
+            text={row.text}
+            source={readAloudSource}
+            environmentId={ctx.activeThreadEnvironmentId}
+            windowsDrivePaths={ctx.windowsDrivePaths}
+            placement="footer"
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -309,6 +523,8 @@ function AssistantMessageMeta({
         <ReadAloudButton
           id={`${ctx.routeThreadKey}:${message.id}`}
           text={message.text}
+          source={buildReadAloudSource(ctx, message.id)}
+          placement="footer"
           environmentId={ctx.activeThreadEnvironmentId}
           windowsDrivePaths={ctx.windowsDrivePaths}
         />
@@ -420,6 +636,8 @@ export function ProposedPlanTimelineRow({
         cwd={ctx.markdownCwd}
         workspaceRoot={ctx.workspaceRoot}
         findActive={ctx.findActive}
+        readAloudId={`${ctx.routeThreadKey}:${row.id}`}
+        readAloudSource={buildReadAloudSource(ctx, row.id)}
         citationSource={{
           messageId: MessageId.make(row.id),
           ...(ctx.threadRef ? { threadRef: ctx.threadRef } : {}),

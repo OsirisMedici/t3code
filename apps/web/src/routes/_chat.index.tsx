@@ -1,3 +1,4 @@
+import { isSecondaryWindow } from "~/desktopWindow";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -41,7 +42,7 @@ function ChatIndexRouteView() {
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
-  return <IndexDraftLanding />;
+  return isSecondaryWindow() ? <NoProjectsHero /> : <IndexDraftLanding />;
 }
 
 function IndexDraftLanding() {

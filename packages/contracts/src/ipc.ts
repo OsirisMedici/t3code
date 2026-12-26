@@ -649,8 +649,10 @@ export const DesktopPreviewTabIdSchema = Schema.String.check(Schema.isTrimmed())
 );
 
 export interface DesktopPreviewPointerEvent {
+  target?: import("./desktopBrowser.ts").AgentCursorTarget | undefined;
   tabId: string;
-  phase: "move" | "click";
+  /** `release` hides the cursor when the agent's turn ends. */
+  phase: "move" | "click" | "release";
   x: number;
   y: number;
   sequence: number;
@@ -1150,6 +1152,7 @@ export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
 export interface DesktopBridge {
+  readonly windowId?: string;
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
   chooseCustomFrontend?: () => Promise<void>;

@@ -39,7 +39,7 @@ import { useServerConfigs } from "~/state/entities";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { environmentPresentations } from "~/state/presentation";
 import { ManagedControl } from "./ManagedPolicy";
-import { manualServerUpdateCommand } from "~/versionSkew";
+import { manualServerUpdateCommand, serverReleaseVersion } from "~/versionSkew";
 import { crossesReleaseTrack } from "@t3tools/shared/cliRelease";
 import { Button } from "./ui/button";
 import { toastManager } from "./ui/toast";
@@ -183,7 +183,8 @@ export function useServerUpdate() {
     const result = await updateServer({
       environmentId,
       input: {
-        targetVersion,
+        targetVersion:
+          selfUpdate === "desktop-managed" ? targetVersion : serverReleaseVersion(targetVersion),
         ...(target.channel === undefined ? {} : { channel: target.channel }),
         ...(target.targetDatabaseMigration === undefined
           ? {}
@@ -490,7 +491,7 @@ export function OutdatedServerUpdateAction({
     pendingUpdateEnvironmentIds.add(environmentId);
     const result = await update({
       environmentId,
-      input: { targetVersion },
+      input: { targetVersion: serverReleaseVersion(targetVersion) },
       ...(fromVersion === undefined ? {} : { fromVersion }),
     });
     pendingUpdateEnvironmentIds.delete(environmentId);

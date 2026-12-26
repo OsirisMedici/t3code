@@ -135,6 +135,12 @@ On web and desktop, subagents, side chats, and [threads on linked machines](./re
 - From a right-panel tab, choose **Open in main view** to promote it.
 - On mobile, they open in the inspector where available, or full screen otherwise.
 
+## Work in several desktop windows
+
+Choose **File > New Window** or press **Cmd+Shift+N** on Mac or **Ctrl+Shift+N** on Windows and Linux. Each window starts with no project selected. Choose a thread in the sidebar or start without a project. On desktop, **New Local Chat** moves to **Cmd+Option+Shift+N** on Mac and **Ctrl+Alt+Shift+N** on Windows and Linux.
+
+Each window has its own sidebar filters, current thread and panels. All windows share your projects, conversations and running agents. Quit the app with the windows open to restore them next time. Close an individual window before quitting to leave it out.
+
 ## Pop a thread out into its own window (beta)
 
 In the desktop app, enable **Settings → Labs → Thread pop-out windows**. Then choose **Pop out into window** from the thread's title menu, its right-click menu in the sidebar, or the command palette. You can also bind a key to `thread.popout`. The thread opens in its own window, so you can keep it on another screen while you work in the main window.

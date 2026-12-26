@@ -6,8 +6,10 @@ import type { ThreadToolOverrides, McpServerProjectOverrides } from "@t3tools/co
 import {
   EnvironmentId,
   EventId,
+  MessageId,
   ProjectId,
   ThreadId,
+  TurnItemId,
   type ProviderSessionId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -57,6 +59,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import {
   codexViewedIdlePolicy,
   CodexProviderCapabilities,
@@ -749,6 +752,7 @@ function layerTest(input: {
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
   readonly toolCallSweepGate?: ToolCallSweepGate;
+  readonly textGenerationLayer?: Layer.Layer<TextGeneration.TextGeneration>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -890,6 +894,7 @@ function layerTest(input: {
           ...(input.toolCallSweepGate === undefined
             ? []
             : [layerGatedToolCallSweepProjectionStore(input.toolCallSweepGate)]),
+          ...(input.textGenerationLayer === undefined ? [] : [input.textGenerationLayer]),
         ),
       ),
     ),
@@ -3716,4 +3721,355 @@ it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it s
       Effect.scoped,
     );
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 generates fallback prompt suggestions for non-native providers like Antigravity",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const generatedInputs =
+        yield* Queue.unbounded<TextGeneration.PromptSuggestionGenerationInput>();
+      const textGenerationLayer = Layer.succeed(
+        TextGeneration.TextGeneration,
+        TextGeneration.TextGeneration.of({
+          generateCommitMessage: () => Effect.succeed({ subject: "chore", body: "" }),
+          generatePrContent: () => Effect.succeed({ title: "PR", body: "" }),
+          generateBranchName: () => Effect.succeed({ branch: "chore/test" }),
+          generateThreadTitle: () => Effect.succeed({ title: "Test thread" }),
+          generateReviewGuide: () => Effect.succeed({ stops: [] }),
+          generateTranscriptionPostProcessing: () => Effect.succeed({ transcription: "" }),
+          generatePromptSuggestion: (input) =>
+            Queue.offer(generatedInputs, input).pipe(
+              Effect.as({ suggestion: "yes, push the branch and open a PR" }),
+            ),
+        }),
+      );
+      const serverSettingsLayer = ServerSettings.layerTest({
+        promptSuggestionsEnabled: true,
+      });
+
+      yield* Effect.gen(function* () {
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const now = yield* DateTime.now;
+        const projectId = yield* idAllocator.allocate.project({
+          fixtureName: "provider-session-manager-prompt-suggestion-fallback",
+        });
+        const threadId = yield* idAllocator.allocate.thread({
+          fixtureName: "provider-session-manager-prompt-suggestion-fallback-thread",
+          projectId,
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                createdBy: "user",
+                creationSource: "server",
+                id: MessageId.make("msg-user-1"),
+                threadId,
+                runId,
+                nodeId: null,
+                role: "user",
+                text: "Fix the failing unit test",
+                attachments: [],
+                streaming: false,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                createdBy: "agent",
+                creationSource: "server",
+                id: MessageId.make("msg-assistant-1"),
+                threadId,
+                runId,
+                nodeId: null,
+                role: "assistant",
+                text: "All tests pass now. Want me to push the branch and open a PR?",
+                attachments: [],
+                streaming: false,
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                id: runId,
+                threadId,
+                ordinal: 1,
+                providerInstanceId: ProviderInstanceId.make("antigravity"),
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("antigravity"),
+                  model: "gemini-4-neon",
+                },
+                providerThreadId: null,
+                userMessageId: MessageId.make("msg-user-1"),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: now,
+                startedAt: now,
+                completedAt: now,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+
+        // Native providers (codex/claudeAgent) must not trigger the fallback.
+        yield* manager.schedulePromptSuggestionFallback!({
+          threadId,
+          runId,
+          driver: ProviderDriverKind.make("codex"),
+          cwd: "/tmp",
+        });
+        yield* manager.schedulePromptSuggestionFallback!({
+          threadId,
+          runId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          cwd: "/tmp",
+        });
+        assert.isTrue(Option.isNone(yield* Queue.poll(generatedInputs)));
+
+        // Antigravity triggers fallback and publishes to promptSuggestionStore.
+        yield* manager.schedulePromptSuggestionFallback!({
+          threadId,
+          runId,
+          driver: ProviderDriverKind.make("antigravity"),
+          cwd: "/tmp",
+        });
+
+        const request = yield* Queue.take(generatedInputs);
+        assert.include(request.conversation, "Fix the failing unit test");
+        assert.include(request.conversation, "push the branch and open a PR");
+
+        const published = yield* manager.subscribePromptSuggestion(threadId).pipe(
+          Stream.filter((value) => value !== null),
+          Stream.runHead,
+        );
+        assert.deepEqual(Option.getOrUndefined(published), {
+          runId,
+          text: "yes, push the branch and open a PR",
+        });
+
+        // Historical synthetic agent wakes without turn items must not displace newer real turns.
+        const run2Id = idAllocator.derive.run({ threadId, ordinal: 2 });
+        const wakeTime = DateTime.add(now, { seconds: 1 });
+        const latestUserTime = DateTime.add(now, { seconds: 20 });
+        const latestAssistantTime = DateTime.add(now, { seconds: 25 });
+        const wakeEvents = yield* Effect.forEach(
+          [
+            "Update on pull request #265: All 2 checks passed.",
+            "Background task completed.",
+            "Background task completed.",
+            "Continue where you left off.",
+            "Background task completed.",
+            "Background task completed.",
+          ],
+          (text, index) =>
+            Effect.gen(function* () {
+              const at = DateTime.add(wakeTime, { seconds: index });
+              return {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "message.updated" as const,
+                threadId,
+                runId,
+                occurredAt: at,
+                payload: {
+                  createdBy: "agent" as const,
+                  creationSource: "server" as const,
+                  id: MessageId.make(`msg-wake-${index}`),
+                  threadId,
+                  runId,
+                  nodeId: null,
+                  role: "user" as const,
+                  text,
+                  attachments: [],
+                  streaming: false,
+                  createdAt: at,
+                  updatedAt: at,
+                },
+              };
+            }),
+        );
+        yield* eventSink.write({
+          events: [
+            ...wakeEvents,
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: run2Id,
+              occurredAt: latestUserTime,
+              payload: {
+                createdBy: "user",
+                creationSource: "web",
+                id: MessageId.make("msg-user-2"),
+                threadId,
+                runId: run2Id,
+                nodeId: null,
+                role: "user",
+                text: "Is PR #265 merged?",
+                attachments: [],
+                streaming: false,
+                createdAt: latestUserTime,
+                updatedAt: latestUserTime,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              runId: run2Id,
+              occurredAt: latestUserTime,
+              payload: {
+                createdBy: "user",
+                creationSource: "web",
+                id: TurnItemId.make("turn-item-user-2"),
+                threadId,
+                runId: run2Id,
+                nodeId: idAllocator.derive.rootNode({ runId: run2Id }),
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 200_000_001,
+                status: "completed",
+                title: "User message",
+                startedAt: latestUserTime,
+                completedAt: latestUserTime,
+                updatedAt: latestUserTime,
+                type: "user_message",
+                messageId: MessageId.make("msg-user-2"),
+                inputIntent: "turn_start",
+                text: "Is PR #265 merged?",
+                attachments: [],
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "message.updated",
+              threadId,
+              runId: run2Id,
+              occurredAt: latestAssistantTime,
+              payload: {
+                createdBy: "agent",
+                creationSource: "server",
+                id: MessageId.make("msg-assistant-2"),
+                threadId,
+                runId: run2Id,
+                nodeId: null,
+                role: "assistant",
+                text: "PR #265 is already merged into main. Nothing else is pending.",
+                attachments: [],
+                streaming: false,
+                createdAt: latestAssistantTime,
+                updatedAt: latestAssistantTime,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "turn-item.updated",
+              threadId,
+              runId: run2Id,
+              occurredAt: latestAssistantTime,
+              payload: {
+                id: TurnItemId.make("turn-item-assistant-2"),
+                threadId,
+                runId: run2Id,
+                nodeId: idAllocator.derive.rootNode({ runId: run2Id }),
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 200_000_002,
+                status: "completed",
+                title: "Assistant message",
+                startedAt: latestAssistantTime,
+                completedAt: latestAssistantTime,
+                updatedAt: latestAssistantTime,
+                type: "assistant_message",
+                messageId: MessageId.make("msg-assistant-2"),
+                text: "PR #265 is already merged into main. Nothing else is pending.",
+                streaming: false,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run.updated",
+              threadId,
+              runId: run2Id,
+              occurredAt: latestAssistantTime,
+              payload: {
+                id: run2Id,
+                threadId,
+                ordinal: 2,
+                providerInstanceId: ProviderInstanceId.make("antigravity"),
+                modelSelection: {
+                  instanceId: ProviderInstanceId.make("antigravity"),
+                  model: "gemini-4-neon",
+                },
+                providerThreadId: null,
+                userMessageId: MessageId.make("msg-user-2"),
+                rootNodeId: null,
+                activeAttemptId: null,
+                status: "completed",
+                requestedAt: latestUserTime,
+                startedAt: latestUserTime,
+                completedAt: latestAssistantTime,
+                checkpointId: null,
+                contextHandoffId: null,
+              },
+            },
+          ],
+        });
+
+        yield* manager.schedulePromptSuggestionFallback!({
+          threadId,
+          runId: run2Id,
+          driver: ProviderDriverKind.make("antigravity"),
+          cwd: "/tmp",
+        });
+
+        const secondRequest = yield* Queue.take(generatedInputs);
+        assert.include(secondRequest.conversation, "PR #265 is already merged into main.");
+        assert.notInclude(secondRequest.conversation, "Background task completed.");
+        assert.notInclude(secondRequest.conversation, "All 2 checks passed");
+        assert.isTrue(
+          secondRequest.conversation.endsWith(
+            "Assistant: PR #265 is already merged into main. Nothing else is pending.",
+          ),
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            serverSettingsLayer,
+            textGenerationLayer,
+          }),
+        ),
+        Effect.scoped,
+      );
+    }),
 );

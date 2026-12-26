@@ -3,8 +3,13 @@ import { useGT } from "gt-react-native";
 import type { ReadAloudSettings } from "@t3tools/contracts/readAloud";
 import { Pressable } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
-import { readAloudButtonAction, type ReadAloudHighlight } from "@t3tools/client-runtime/read-aloud";
+import {
+  readAloudButtonAction,
+  type ReadAloudHighlight,
+  type ReadAloudSource,
+} from "@t3tools/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "./playback";
 import { useReadAloudSettings } from "./useReadAloudSettings";
 
@@ -28,6 +33,8 @@ export function alertReadAloudError(id: string, title: string) {
 type ReadAloudButtonProps = {
   id: string;
   text: string;
+  source?: ReadAloudSource | undefined;
+  placement?: "opening" | "footer";
   buttonSize: number;
   iconSize: number;
   /** The reply's host's `windowsDrivePaths` capability. */
@@ -43,6 +50,8 @@ export function ReadAloudButton(props: ReadAloudButtonProps) {
 function EnabledReadAloudButton({
   id,
   text,
+  source,
+  placement = "footer",
   buttonSize,
   iconSize,
   windowsDrivePaths,
@@ -63,24 +72,43 @@ function EnabledReadAloudButton({
         : action === "resume"
           ? gt`Resume reading`
           : gt`Read aloud`;
+  const isOpening = placement === "opening";
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: reading }}
-      className="items-center justify-center"
-      style={{ width: buttonSize, height: buttonSize }}
+      className={
+        isOpening
+          ? "flex-row items-center gap-1.5 self-start rounded-full py-1 pr-2 active:opacity-70"
+          : "items-center justify-center"
+      }
+      style={isOpening ? { minHeight: buttonSize } : { width: buttonSize, height: buttonSize }}
       onPress={async () => {
-        await readAloudController.toggle(id, text, settings, { windowsDrivePaths });
+        await readAloudController.toggle(id, text, settings, source, { windowsDrivePaths });
         alertReadAloudError(id, gt`Could not read aloud`);
       }}
     >
       {/* The same speaker as web; the player above the composer shows what is being read. */}
       <SymbolView
-        name="speaker.wave.2"
+        name={
+          action === "stop" ? "stop.fill" : action === "resume" ? "play.fill" : "speaker.wave.2"
+        }
         size={iconSize}
         tintColorClassName={reading ? "accent-foreground" : "accent-foreground-secondary"}
       />
+      {isOpening ? (
+        <Text
+          className={
+            reading
+              ? "font-t3-medium text-xs text-foreground"
+              : "font-t3-medium text-xs text-foreground-secondary"
+          }
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }

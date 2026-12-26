@@ -1,3 +1,5 @@
+import { isAgentCursorTarget } from "@t3tools/shared/agentCursor";
+import type { AgentCursorTarget } from "@t3tools/contracts/desktopBrowser";
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser and WebView transport runs without an Effect runtime.
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
@@ -61,6 +63,7 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
 
 /** Coordinates are page CSS px. */
 export type PreviewStreamInput =
+  | { readonly type: "cursorColor"; readonly color: string }
   | { readonly type: "takeControl" }
   | { readonly type: "releaseControl" }
   | {
@@ -194,7 +197,9 @@ export interface PreviewStreamProbe {
 }
 
 export interface PreviewStreamPointer {
-  readonly phase: "move" | "click";
+  /** `release` hides the cursor when the agent's turn ends. */
+  readonly phase: "move" | "click" | "release";
+  readonly target?: AgentCursorTarget | undefined;
   readonly x: number;
   readonly y: number;
   readonly sequence: number;
@@ -399,12 +404,19 @@ export function createPreviewStreamClient(
         events.onFileChooser?.(null);
       } else if (
         type === "pointer" &&
-        (phase === "move" || phase === "click") &&
+        (phase === "move" || phase === "click" || phase === "release") &&
         typeof x === "number" &&
         typeof y === "number" &&
         typeof sequence === "number"
       ) {
-        events.onPointer?.({ phase, x, y, sequence });
+        const target = "target" in message ? message.target : null;
+        events.onPointer?.({
+          phase,
+          x,
+          y,
+          sequence,
+          ...(isAgentCursorTarget(target) && { target }),
+        });
       } else if (type === "popup" && typeof tabId === "string") {
         events.onPopup?.(tabId);
       } else if (type === "clipboard" && typeof text === "string") {
@@ -491,7 +503,13 @@ export function createPreviewStreamClient(
     send: (input) => {
       if (socket?.readyState !== WebSocket.OPEN) return false;
       if (!control?.canOperate) return false;
-      if (input.type !== "takeControl" && control.controller !== "you") return false;
+      if (
+        input.type !== "takeControl" &&
+        input.type !== "cursorColor" &&
+        input.type !== "resize" &&
+        control.controller !== "you"
+      )
+        return false;
       socket.send(JSON.stringify(input));
       return true;
     },

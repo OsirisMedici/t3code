@@ -12,6 +12,7 @@ import type {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
+import * as Result from "effect/Result";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -581,6 +582,35 @@ describe("PreviewManager", () => {
     createFromPath.mockClear();
     webviewSend.mockClear();
   });
+
+  effectIt.effect("accepts both app windows but never a guest belonging to another sender", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const first = Object.assign(makeTestHostWebContents(), { id: 31 });
+        const second = Object.assign(makeTestHostWebContents(), { id: 32 });
+        for (const host of [first, second]) {
+          yield* manager.setMainWindow({
+            isDestroyed: () => false,
+            once: vi.fn(),
+            webContents: host,
+          } as never);
+        }
+        const guest = makeTestPreviewWebContents(async () => makeStillImage(), 42, first);
+        fromId.mockReturnValue(guest);
+        yield* manager.createTab("first");
+        yield* manager.registerWebview("first", 42, first.id);
+        yield* manager.createTab("second");
+        const denied = yield* Effect.result(manager.registerWebview("second", 42, second.id));
+        expect(Result.isFailure(denied) && denied.failure._tag).toBe(
+          "PreviewWebContentsNotFoundError",
+        );
+        fromId.mockReturnValue(
+          makeTestPreviewWebContents(async () => makeStillImage(), 43, second),
+        );
+        yield* manager.registerWebview("second", 43, second.id);
+      }),
+    ),
+  );
 
   effectIt.effect.each([
     ["linux", "ctrl+alt+[", "[", "BracketLeft", false],

@@ -9,7 +9,13 @@ export async function requestMicrophone(
       stream = await navigator.mediaDevices.getUserMedia(constraints);
     } catch (error) {
       const name = typeof error === "object" && error !== null && "name" in error ? error.name : "";
-      if (!microphoneId || (name !== "OverconstrainedError" && name !== "NotFoundError"))
+      if (
+        !microphoneId ||
+        (name !== "OverconstrainedError" &&
+          name !== "NotFoundError" &&
+          name !== "NotReadableError" &&
+          name !== "AbortError")
+      )
         throw error;
       signal?.throwIfAborted();
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });

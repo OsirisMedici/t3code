@@ -17,6 +17,42 @@ import {
 } from "@t3tools/client-runtime/errors";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
+const CAPTURE_SETUP_TIMEOUT_MS = 10_000;
+
+function awaitWithAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+  timeoutMs?: number,
+  timeoutMessage?: string,
+): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer =
+      timeoutMs !== undefined
+        ? setTimeout(() => {
+            signal.removeEventListener("abort", onAbort);
+            reject(new Error(timeoutMessage ?? "Voice recording setup timed out."));
+          }, timeoutMs)
+        : undefined;
+    signal.addEventListener("abort", onAbort, { once: true });
+    void promise.then(
+      (value) => {
+        if (timer !== undefined) clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        if (timer !== undefined) clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
 
 /** A track can mute for a moment (a device renegotiating) and recover with the take intact. */
 const MUTE_GRACE_MS = 1_000;
@@ -42,6 +78,8 @@ export function createBrowserPcmCapture(
   let recordingUri: string | null = null;
   let chunks: Float32Array<ArrayBuffer>[] = [];
   let audioContext: AudioContext | undefined;
+  let removeContextStateListener: (() => void) | undefined;
+  let removeCaptureAbortListener: (() => void) | undefined;
   let worklet: AudioWorkletNode | undefined;
   let signal: AbortSignal | undefined;
   let stopAcceptingAudio: (() => void) | undefined;
@@ -59,6 +97,10 @@ export function createBrowserPcmCapture(
     muteTimeout = undefined;
     checkingMute = false;
     onRecord = undefined;
+    removeCaptureAbortListener?.();
+    removeCaptureAbortListener = undefined;
+    removeContextStateListener?.();
+    removeContextStateListener = undefined;
     worklet?.disconnect();
     worklet?.port.close();
     worklet = undefined;
@@ -88,7 +130,11 @@ export function createBrowserPcmCapture(
       if (recordingUri) URL.revokeObjectURL(recordingUri);
       recordingUri = null;
       chunks = [];
-      const microphoneId = await input.getMicrophoneId();
+      const microphoneId = await awaitWithAbort(
+        Promise.resolve(input.getMicrophoneId()),
+        captureSignal,
+        CAPTURE_SETUP_TIMEOUT_MS,
+      );
       captureSignal.throwIfAborted();
       const captured = await new Promise<MediaStream>((resolve, reject) => {
         const onAbort = () => reject(captureSignal.reason);
@@ -111,6 +157,9 @@ export function createBrowserPcmCapture(
         captureSignal.throwIfAborted();
       }
       stream = captured;
+      const onCaptureAbort = () => cleanupCapture();
+      captureSignal.addEventListener("abort", onCaptureAbort, { once: true });
+      removeCaptureAbortListener = () => captureSignal.removeEventListener("abort", onCaptureAbort);
       try {
         const onTrackSilenced = () => {
           clearTimeout(muteTimeout);
@@ -153,7 +202,11 @@ export function createBrowserPcmCapture(
         }
         const context = new AudioContext();
         audioContext = context;
-        await context.audioWorklet.addModule(workletUrl);
+        await awaitWithAbort(
+          context.audioWorklet.addModule(workletUrl),
+          captureSignal,
+          CAPTURE_SETUP_TIMEOUT_MS,
+        );
         captureSignal.throwIfAborted();
         const node = new AudioWorkletNode(context, "t3-pcm-capture", { channelCount: 1 });
         worklet = node;
@@ -185,16 +238,21 @@ export function createBrowserPcmCapture(
         context.createMediaStreamSource(captured).connect(node);
         // The processor emits silence, keeping the graph active without microphone playback.
         node.connect(context.destination);
-        await context.resume();
+        await awaitWithAbort(context.resume(), captureSignal, CAPTURE_SETUP_TIMEOUT_MS);
         captureSignal.throwIfAborted();
         // Registered after resume so only a context that later leaves "running" is reported;
         // the identity check skips the "closed" change from our own cleanup.
-        context.addEventListener("statechange", () => {
-          if (audioContext !== context || context.state === "running") return;
+        const onContextStateChange = () => {
+          if (audioContext !== context || captureSignal.aborted || context.state === "running") {
+            return;
+          }
           const error = translatableError(msg("Microphone processing failed."));
           stopped?.reject(error);
           input.onError({ ...messageFromError(error), code: "microphone-failed" });
-        });
+        };
+        context.addEventListener?.("statechange", onContextStateChange);
+        removeContextStateListener = () =>
+          context.removeEventListener?.("statechange", onContextStateChange);
       } catch (error) {
         cleanupCapture();
         throw error;
@@ -213,9 +271,14 @@ export function createBrowserPcmCapture(
         cleanupCapture();
         return;
       }
+      if ((audioContext?.state as string | undefined) === "suspended") {
+        void audioContext?.resume().catch(() => undefined);
+      }
       const pending = new Promise<void>((resolve, reject) => {
         stopped = { resolve, reject };
       });
+      const onStopAbort = () => stopped?.resolve();
+      signal?.addEventListener("abort", onStopAbort, { once: true });
       const timeout = setTimeout(
         () => stopped?.reject(translatableError(msg("Microphone capture did not stop."))),
         5_000,
@@ -224,11 +287,12 @@ export function createBrowserPcmCapture(
       worklet.port.postMessage("stop");
       try {
         await pending;
-        if (!feed && chunks.length) {
+        if (!signal?.aborted && !feed && chunks.length) {
           const blob = new Blob(chunks, { type: "application/octet-stream" });
           recordingUri = URL.createObjectURL(blob);
         }
       } finally {
+        signal?.removeEventListener("abort", onStopAbort);
         clearTimeout(timeout);
         cleanupCapture();
       }

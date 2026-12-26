@@ -1,4 +1,5 @@
-export const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = "chat_thread_sidebar_width";
+import { windowStorageKey } from "~/desktopWindow";
+export const THREAD_SIDEBAR_WIDTH_STORAGE_KEY = windowStorageKey("chat_thread_sidebar_width");
 const THREAD_SIDEBAR_DEFAULT_WIDTH = 16 * 16;
 const THREAD_SIDEBAR_MIN_WIDTH_REM = 13;
 const THREAD_SIDEBAR_MIN_WIDTH = THREAD_SIDEBAR_MIN_WIDTH_REM * 16;

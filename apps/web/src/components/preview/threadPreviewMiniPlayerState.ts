@@ -8,7 +8,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { create } from "zustand";
 
 import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
-import { rendersServerTabNatively } from "~/browser/previewRuntime";
+import { useRendersServerTabNatively } from "~/browser/previewRuntime";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
 import {
@@ -19,7 +19,7 @@ import {
   previewMiniPlayerSourceThreadRef,
 } from "~/previewMiniPlayerStore";
 import { useThreadPreviewState } from "~/previewStateStore";
-import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+
 import type { ChatCanvasPreview } from "../chat/chatCanvasLayout";
 import { deviceScreenKey, deviceStreamScreenAtom } from "../device/deviceStreamScreen";
 import {
@@ -79,11 +79,12 @@ export function useBrowserMiniPlayerSource(
   const fittedSourceContent = useBrowserSurfaceStore((state) =>
     runtimeTabId === null ? null : (state.byTabId[runtimeTabId]?.fittedSourceContent ?? null),
   );
-  const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
-  const serverTab =
-    threadRef !== null &&
-    snapshot?.runtime === "server" &&
-    !rendersServerTabNatively(threadRef.environmentId, primaryEnvironmentId, snapshot);
+  const native = useRendersServerTabNatively(
+    threadRef?.environmentId ?? null,
+    snapshot,
+    runtimeTabId,
+  );
+  const serverTab = threadRef !== null && snapshot?.runtime === "server" && !native;
   const streamViewport = useStreamedSourceSize((state) =>
     threadRef &&
     tabId !== null &&

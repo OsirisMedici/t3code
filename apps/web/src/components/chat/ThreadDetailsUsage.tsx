@@ -1,3 +1,4 @@
+import { windowStorageKey } from "~/desktopWindow";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -142,7 +143,9 @@ export function ThreadDetailsUsage({
     return { key, group, limits, weeklyLimits };
   });
   const [saved, setCollapsed] = useLocalStorage(
-    `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
+    windowStorageKey(
+      `t3code:thread-details:collapsed-limits:${JSON.stringify([environmentId, providerInstanceId])}`,
+    ),
     {},
     CollapsedLimitGroups,
   );

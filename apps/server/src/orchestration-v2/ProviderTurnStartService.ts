@@ -3875,6 +3875,13 @@ export const layer: Layer.Layer<
           : alone;
       const launch = runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
+        onRunCompleted: ({ threadId, runId, driver }) =>
+          providerSessions.schedulePromptSuggestionFallback?.({
+            threadId,
+            runId,
+            driver,
+            cwd: checkpointScope.cwd,
+          }) ?? Effect.void,
         appThread: projection.thread,
         providerSessionId,
         session: deliverySession,

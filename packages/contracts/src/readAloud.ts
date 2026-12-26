@@ -21,6 +21,21 @@ export const READ_ALOUD_LABELS = {
   elevenlabs: "ElevenLabs",
 } as const;
 
+export const READ_ALOUD_MIN_SPEED = 0.5;
+export const READ_ALOUD_MAX_SPEED = 4.5;
+export const READ_ALOUD_SPEED_STEP = 0.25;
+/** Safe native synthesis range for upstream TTS APIs; clients scale playback rate beyond it. */
+const READ_ALOUD_PROVIDER_SPEED_RANGE = { minimum: 0.7, maximum: 1.5 } as const;
+
+export const clampReadAloudSpeed = (speed: number) =>
+  Math.min(READ_ALOUD_MAX_SPEED, Math.max(READ_ALOUD_MIN_SPEED, Math.round(speed * 100) / 100));
+
+export const clampProviderSpeechSpeed = (speed: number) =>
+  Math.min(
+    READ_ALOUD_PROVIDER_SPEED_RANGE.maximum,
+    Math.max(READ_ALOUD_PROVIDER_SPEED_RANGE.minimum, speed),
+  );
+
 export const ReadAloudSettings = Schema.Struct({
   provider: Schema.Literals([
     "off",
@@ -43,14 +58,16 @@ export const ReadAloudSettings = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
   model: Schema.String.check(Schema.isMaxLength(160)),
   voice: Schema.String.check(Schema.isMaxLength(160)),
-  speed: Schema.Number.check(Schema.isBetween({ minimum: 0.7, maximum: 1.5 })),
+  speed: Schema.Number.check(
+    Schema.isBetween({ minimum: READ_ALOUD_MIN_SPEED, maximum: READ_ALOUD_MAX_SPEED }),
+  ),
   language: Schema.String.check(Schema.isMinLength(2), Schema.isMaxLength(16)),
   skipCodeBlocks: Schema.Boolean,
   backgroundPlayback: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
 });
 export type ReadAloudSettings = typeof ReadAloudSettings.Type;
 /** The speeds clients offer, within the settings' range. */
-export const READ_ALOUD_SPEEDS = [0.75, 1, 1.25, 1.5] as const;
+export const READ_ALOUD_SPEEDS = [0.75, 1, 1.25, 1.5, 2, 2.5, 3, 4, 4.5] as const;
 export const DEFAULT_READ_ALOUD_SETTINGS: ReadAloudSettings = {
   provider: "off",
   environmentId: null,
@@ -72,7 +89,9 @@ export const SpeechSynthesisRequest = Schema.Struct({
   text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(SPEECH_SYNTHESIS_MAX_TEXT)),
   model: Schema.String.check(Schema.isMaxLength(160)),
   voice: Schema.String.check(Schema.isMaxLength(160)),
-  speed: Schema.Number.check(Schema.isBetween({ minimum: 0.7, maximum: 1.5 })),
+  speed: Schema.Number.check(
+    Schema.isBetween({ minimum: READ_ALOUD_MIN_SPEED, maximum: READ_ALOUD_MAX_SPEED }),
+  ),
   language: Schema.String.check(Schema.isMinLength(2), Schema.isMaxLength(16)),
   /**
    * UTF-16 offset of the word the audio starts at. The text before it is still synthesized, so a

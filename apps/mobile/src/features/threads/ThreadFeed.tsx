@@ -10,7 +10,6 @@ import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import { readAloudController } from "../read-aloud/playback";
 import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
 import { ReadAloudMarkdownText } from "../read-aloud/ReadAloudMarkdownText";
 import {
@@ -2255,6 +2254,13 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   // Android does not reposition children after maxWidth clamps bubbles; definite width prevents wide-block overlap.
   const hasWideBlock = hasWideMarkdownBlock(renderedText, WIDE_MARKDOWN_BLOCK_OPTIONS);
   const readAloudId = `${props.environmentId}:${props.threadId}:${message.id}`;
+  const readAloudSource = {
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+    routeThreadKey: `${props.environmentId}:${props.threadId}`,
+    ...(props.threadTitle ? { threadTitle: props.threadTitle } : {}),
+    messageId: message.id,
+  };
   const enterAnimated = isFreshTimestamp(message.createdAt);
   const content = (
     <Animated.View
@@ -2264,6 +2270,19 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       )}
       {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
     >
+      {!message.streaming && renderedText.trim().length > 0 ? (
+        <View className="mb-1 flex-row items-center">
+          <ReadAloudButton
+            id={readAloudId}
+            text={renderedText}
+            source={readAloudSource}
+            placement="opening"
+            windowsDrivePaths={props.markdownLinkHandlers.windowsDrivePaths}
+            buttonSize={props.replyActionSize.button}
+            iconSize={props.replyActionSize.icon}
+          />
+        </View>
+      ) : null}
       {renderedText.trim().length > 0 ? (
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
@@ -2317,6 +2336,8 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
           <ReadAloudButton
             id={readAloudId}
             text={renderedText}
+            source={readAloudSource}
+            placement="footer"
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
             windowsDrivePaths={props.markdownLinkHandlers.windowsDrivePaths}
@@ -3718,27 +3739,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const locale = useLocale();
   const m = useMessages();
   const formatMessageTime = useMessageTimeFormatter();
-  // Reading stops on leaving the thread: when another thread shows, or this one closes. Screens
-  // opened over it, such as a file preview, keep it reading.
-  const readsHere = useCallback(
-    () =>
-      readAloudController
-        .getSnapshot()
-        .id?.startsWith(`${props.environmentId}:${props.threadId}:`) === true,
-    [props.environmentId, props.threadId],
-  );
-  useFocusEffect(
-    useCallback(() => {
-      if (readAloudController.getSnapshot().id && !readsHere()) readAloudController.stop();
-    }, [readsHere]),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Closing the thread stops its reading, which outlives the screen otherwise.
-  useEffect(
-    () => () => {
-      if (readsHere()) readAloudController.stop();
-    },
-    [readsHere],
-  );
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);

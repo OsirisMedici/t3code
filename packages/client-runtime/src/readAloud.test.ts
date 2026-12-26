@@ -734,6 +734,123 @@ it("toggles a reply's reading: read, cancel while speech is made, stop, and resu
   expect(controller.getSnapshot().status).toBe("idle");
 });
 
+it("supports speeds up to 4.5x and restarts from the current word when switching voices", async () => {
+  const seen: Array<{ readonly text: string; readonly voice: string; readonly speed: number }> = [];
+  let emitWord: (word: SpokenWord | null) => void = () => {};
+  const controller = createReadAloudController(async (text, settings) => {
+    seen.push({ text, voice: settings.voice, speed: settings.speed });
+    const finished = deferred<void>();
+    return {
+      play: async () => {},
+      pause: () => {},
+      stop: () => finished.resolve(),
+      finished: finished.promise,
+      setSpeed: (speed) => {
+        seen.push({ text, voice: settings.voice, speed });
+      },
+      words: (listener) => {
+        emitWord = listener;
+        return () => {
+          emitWord = () => {};
+        };
+      },
+    };
+  });
+  const run = controller.start("1", "First sentence here. Second sentence next.", {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+    voice: "eve",
+    speed: 2.5,
+  });
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  emitWord({ start: "First sentence here. ".length, end: "First sentence here. Second".length });
+  await controller.setSpeed(4.5);
+  const switched = controller.setVoice("nova");
+  await vi.waitFor(() => expect(seen.some((entry) => entry.voice === "nova")).toBe(true));
+  expect(seen).toEqual([
+    { text: "First sentence here. Second sentence next.", voice: "eve", speed: 2.5 },
+    { text: "First sentence here. Second sentence next.", voice: "eve", speed: 4.5 },
+    { text: "Second sentence next.", voice: "nova", speed: 4.5 },
+  ]);
+  controller.stop();
+  await switched;
+  await run;
+});
+
+it("preserves thread source metadata across pause, resume, speed, voice changes, and clears on stop", async () => {
+  const controller = createReadAloudController(async () => {
+    const finished = deferred<void>();
+    return {
+      play: async () => {},
+      pause: () => {},
+      stop: () => finished.resolve(),
+      finished: finished.promise,
+    };
+  });
+  const settings = {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system" as const,
+    voice: "eve",
+    speed: 1,
+  };
+  const sourceA = {
+    environmentId: "env-1",
+    threadId: "thread-alpha",
+    routeThreadKey: "env-1:thread-alpha",
+    threadTitle: "Alpha Chat",
+    messageId: "msg-1",
+  };
+  const sourceB = {
+    environmentId: "env-1",
+    threadId: "thread-beta",
+    routeThreadKey: "env-1:thread-beta",
+    threadTitle: "Beta Chat",
+    messageId: "msg-2",
+  };
+
+  const runA = controller.start(
+    "env-1:thread-alpha:msg-1",
+    "Hello from alpha thread.",
+    settings,
+    undefined,
+    false,
+    undefined,
+    sourceA,
+  );
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  expect(controller.getSnapshot().source).toEqual(sourceA);
+
+  controller.pause();
+  expect(controller.getSnapshot().status).toBe("paused");
+  expect(controller.getSnapshot().source).toEqual(sourceA);
+
+  await controller.resume();
+  expect(controller.getSnapshot().status).toBe("playing");
+  expect(controller.getSnapshot().source).toEqual(sourceA);
+
+  const speedRun = controller.setSpeed(1.5);
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  expect(controller.getSnapshot().source).toEqual(sourceA);
+
+  const voiceRun = controller.setVoice("nova");
+  await vi.waitFor(() => expect(controller.getSnapshot().status).toBe("playing"));
+  expect(controller.getSnapshot().source).toEqual(sourceA);
+
+  const runB = controller.toggle(
+    "env-1:thread-beta:msg-2",
+    "Switching to beta.",
+    settings,
+    sourceB,
+  );
+  await vi.waitFor(() => expect(controller.getSnapshot().id).toBe("env-1:thread-beta:msg-2"));
+  expect(controller.getSnapshot().source).toEqual(sourceB);
+
+  controller.stop();
+  expect(controller.getSnapshot().status).toBe("idle");
+  expect(controller.getSnapshot().source).toBeUndefined();
+  await Promise.all([runA, speedRun, voiceRun, runB]);
+});
+
 it("keeps reading for the reply's host when a reading jumps to another place", async () => {
   const spoken: string[] = [];
   const controller = createReadAloudController(async (text) => {
@@ -755,7 +872,7 @@ it("keeps reading for the reply's host when a reading jumps to another place", a
     });
   const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
   const markdown = "Intro.\n\nOpen C:\\work\\a.ts:3 now.";
-  void controller.toggle("1", markdown, settings, { windowsDrivePaths: false });
+  void controller.toggle("1", markdown, settings, undefined, { windowsDrivePaths: false });
   await playing();
   void controller.jump("1", markdown.indexOf("Open"));
   await playing();

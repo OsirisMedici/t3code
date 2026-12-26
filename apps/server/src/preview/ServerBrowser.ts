@@ -1,3 +1,4 @@
+import type { AgentCursorTarget } from "@t3tools/contracts/desktopBrowser";
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
@@ -33,6 +34,9 @@ import {
   PREVIEW_AUTOMATION_SERVER_OPERATIONS,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   type PreviewAutomationActionEvent,
+  type PreviewAutomationBatchInput,
+  type PreviewAutomationBatchResult,
+  type PreviewAutomationBatchStepResult,
   type PreviewAutomationClickInput,
   type PreviewAutomationDialogInput,
   type PreviewAutomationConsoleEntry,
@@ -54,8 +58,10 @@ import {
   type PreviewAutomationTypeInput,
   type PreviewAutomationUploadInput,
   type PreviewAutomationWaitForInput,
+  type PreviewAutomationWebMcpCallInput,
 } from "@t3tools/contracts/previewAutomation";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
+import { agentCursorGlide } from "@t3tools/shared/agentCursor";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { appLinkUrl } from "@t3tools/shared/appLinks";
@@ -91,6 +97,7 @@ import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
+import * as ServerBrowserWebMcp from "./ServerBrowserWebMcp.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import {
@@ -151,8 +158,6 @@ const RECORDING_SCREENCAST = { format: "jpeg", quality: 90, everyNthFrame: 1 } a
 const RECORDING_BINARY_EXPORT_MIN_BYTES = 8 * 1024 * 1024;
 const RECORDING_DOWNLOAD_TIMEOUT_MS = 5_000;
 const decodeViewportSetting = Schema.decodeUnknownSync(PreviewViewportSettingSchema);
-const AGENT_CURSOR_MOVE_MS = 160;
-const AGENT_CURSOR_CLICK_LEAD_MS = 40;
 /** A dialog blocks page script, so a desktop size read gives up after this. */
 const DESKTOP_VIEWPORT_READ_TIMEOUT = "1 second";
 /**
@@ -270,7 +275,8 @@ export type ServerBrowserViewerOutput =
   | { readonly _tag: "clipboard"; readonly text: string }
   | {
       readonly _tag: "pointer";
-      readonly phase: "move" | "click";
+      readonly phase: "move" | "click" | "release";
+      readonly target?: AgentCursorTarget | undefined;
       readonly x: number;
       readonly y: number;
       readonly sequence: number;
@@ -368,6 +374,7 @@ interface SentFrame {
 }
 
 interface ViewerState {
+  cursorColor?: string;
   readonly id: string;
   readonly canOperate: boolean;
   readonly pressedKeys: Map<string, { key: string; code: string }>;
@@ -386,12 +393,20 @@ interface ViewerState {
   paused: boolean;
   scrolledAt: number;
 
-  requestedSize: { width: number; height: number; order: number } | null;
+  requestedSize: { width: number; height: number } | null;
 }
 
 interface EncoderWindow {
   __t3Recorder: {
-    cursor(x: number, y: number, click: boolean): void;
+    cursor(
+      x: number,
+      y: number,
+      click: boolean,
+      ms: number,
+      tilt: number,
+      target?: AgentCursorTarget,
+      color?: string,
+    ): void;
     frame(data: string, width: number): Promise<boolean>;
     stop(): Promise<{ mimeType: string | null; count: number; bytes: number }>;
     chunk(index: number): Promise<string>;
@@ -447,11 +462,14 @@ interface ServerTab {
   usedAt: number;
   readonly viewers: Set<ViewerState>;
   onViewerActive: (() => void) | null;
+  sizeViewer: ViewerState | null;
   readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
   agentOperating: boolean;
+  /** Where the agent cursor last went; cleared when the agent's turn ends and it hides. */
+  agentCursor: ServerBrowserPage.CursorPoint | null;
   fileChooserIntercepted: boolean;
   readonly onFileChooser: (chooser: FileChooser) => void;
 
@@ -545,10 +563,15 @@ const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new 
   "status",
   "snapshot",
   "waitFor",
+  "webmcpList",
 ]);
+
+const MAX_BATCH_RESULT_BYTES = 24_000;
 
 const AGENT_TAB_LIMIT = 8;
 const SERVER_TAB_LIMIT = 32;
+// An isolated background check should not have to take over a user's tab.
+const BACKGROUND_TAB_RESERVE = 2;
 const AGENT_TAB_IDLE_MS = 30 * 60 * 1000;
 const IDLE_SWEEP_INTERVAL = "1 minute";
 /** Longer than almost every pause between two steps of an agent. */
@@ -659,7 +682,6 @@ const make = Effect.gen(function* () {
   >();
   const closedSessions = new Set<string>();
   let hostConnectionId: string | null = null;
-  let viewerResizeOrder = 0;
 
   const contextsProvider = yield* ServerBrowserContextsProvider;
   const contexts = contextsProvider.create({
@@ -1091,16 +1113,14 @@ const make = Effect.gen(function* () {
   const applySetting = async (tab: ServerTab, setting: PreviewViewportSetting) => {
     tab.setting = setting;
 
-    const latest = [...tab.viewers]
-      .map((viewer) => viewer.requestedSize)
-      .filter((requested) => requested !== null)
-      .sort((left, right) => right.order - left.order)[0];
+    const selected = tab.sizeViewer?.requestedSize ?? null;
     if (tab.desktop) {
       tab.desktopSetting = setting;
-      offerViewerSize(tab, setting._tag === "fill" ? (latest ?? null) : null);
+      offerViewerSize(tab, setting._tag === "fill" ? selected : null);
       return;
     }
-    const size = fixedViewportSize(setting) ?? latest ?? UNATTACHED_FILL_VIEWPORT;
+    const size =
+      fixedViewportSize(setting) ?? selected ?? tab.page.viewportSize() ?? UNATTACHED_FILL_VIEWPORT;
     await tab.page.setViewportSize({ width: size.width, height: size.height });
     if (tab.zoomFactor !== 1) await applyZoom(tab);
     await broadcastViewport(tab);
@@ -1336,11 +1356,13 @@ const make = Effect.gen(function* () {
       usedAt: Date.now(),
       viewers: new Set(),
       onViewerActive: null,
+      sizeViewer: null,
       consoleEntries: [],
       networkEntries: [],
       actionTimeline: [],
       control,
       agentOperating: false,
+      agentCursor: null,
       fileChooserIntercepted: false,
       onFileChooser: (chooser) => {
         pendingFileChooserOffer = pendingFileChooserOffer
@@ -1405,6 +1427,7 @@ const make = Effect.gen(function* () {
       );
     // Desktop tabs keep the desktop shell's own handling of HTTP auth.
     await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
+    await ServerBrowserWebMcp.installWebMcpBridge(cdp);
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
@@ -2026,16 +2049,18 @@ const make = Effect.gen(function* () {
 
   const openingReservations = () =>
     [...pendingTabs.entries()].filter(([key]) => !tabs.has(key)).map(([, pending]) => pending);
-  const serverAtTabLimit = () => tabs.size + openingReservations().length >= SERVER_TAB_LIMIT;
-  const agentAtTabLimit = (agentSessionId: string) =>
+  const serverAtTabLimit = (reserve = 0) =>
+    tabs.size + openingReservations().length >= SERVER_TAB_LIMIT + reserve;
+  const agentTabCount = (agentSessionId: string) =>
     [...tabs.values()].filter((tab) => tab.control.agentId === agentSessionId).length +
-      openingReservations().filter((pending) => pending.agentId === agentSessionId).length >=
-    AGENT_TAB_LIMIT;
-  const atTabLimit = (agentSessionId: string) =>
-    serverAtTabLimit() || agentAtTabLimit(agentSessionId);
+    openingReservations().filter((pending) => pending.agentId === agentSessionId).length;
+  const agentAtTabLimit = (agentSessionId: string) =>
+    agentTabCount(agentSessionId) >= AGENT_TAB_LIMIT;
 
-  const assertTabCapacity = (agentSessionId: string) => {
-    if (atTabLimit(agentSessionId))
+  const assertTabCapacity = (agentSessionId: string, background: boolean) => {
+    // Count pending launches as well. The check and reservation must stay synchronous.
+    const reserve = background && agentTabCount(agentSessionId) === 0 ? BACKGROUND_TAB_RESERVE : 0;
+    if (serverAtTabLimit(reserve) || agentAtTabLimit(agentSessionId))
       throw new BrowserControlInterrupted({
         message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
         reason: "tabLimit",
@@ -2083,7 +2108,7 @@ const make = Effect.gen(function* () {
   // A Playwright launch must settle before its capacity can be released.
   const openTab = Effect.fn("ServerBrowser.openTab")(function* (
     input: Parameters<typeof manager.open>[0],
-    options: { readonly reclaimIdleSlot?: boolean } = {},
+    options: { readonly reclaimIdleSlot?: boolean; readonly background?: boolean } = {},
   ) {
     let key: string = NodeCrypto.randomUUID();
     const reservation = { agentId: input.automationOwner ?? null };
@@ -2099,7 +2124,7 @@ const make = Effect.gen(function* () {
             ) {
               await freeIdleAgentSlot(input.automationOwner);
             }
-            assertTabCapacity(input.automationOwner);
+            assertTabCapacity(input.automationOwner, options.background === true);
           }
           pendingTabs.set(key, reservation);
         },
@@ -2879,48 +2904,66 @@ const make = Effect.gen(function* () {
   };
 
   let pointerSequence = 0;
+  const pushPointer = (
+    tab: ServerTab,
+    phase: "move" | "click" | "release",
+    { x, y, target }: ServerBrowserPage.CursorPoint,
+  ) => {
+    const sequence = ++pointerSequence;
+    for (const viewer of tab.viewers) {
+      if (!viewer.paused)
+        viewer.push({ _tag: "pointer", phase, x, y, sequence, ...(target && { target }) });
+    }
+    if (tab.desktop)
+      runFork(
+        desktopChannel.pointer(
+          { threadId: tab.threadId, tabId: tab.tabId },
+          { phase, x, y, ...(target && { target }) },
+        ),
+      );
+  };
   const pointerFor =
     (tab: ServerTab): ServerBrowserPage.PointerReporter =>
-    async ({ x, y }, phase) => {
+    async (point, phase) => {
       const encoder = tab.recording?.encoder;
-      const hasViewer = hasActiveViewer(tab);
-      if (!hasViewer && !encoder && !tab.desktop) return;
-      // A desktop tab off screen still gets the cursor's position, but nobody sees it glide there.
-      const watched =
-        hasViewer || encoder || desktopChannel.isShown(tab) || desktopChannel.isRecording(tab);
-      const show = (next: "move" | "click") => {
-        const sequence = ++pointerSequence;
-        for (const viewer of tab.viewers) {
-          if (!viewer.paused) viewer.push({ _tag: "pointer", phase: next, x, y, sequence });
-        }
-        if (tab.desktop)
-          runFork(
-            desktopChannel.pointer(
-              { threadId: tab.threadId, tabId: tab.tabId },
-              { phase: next, x, y },
+      const from = tab.agentCursor;
+      tab.agentCursor = point;
+      // A click already carries the destination. Never put visual pacing on the action path.
+      const click = phase === "click";
+      pushPointer(tab, click ? "click" : "move", point);
+      if (!encoder) return;
+      const glide = agentCursorGlide(from, point);
+      void encoder
+        .evaluate(
+          ([px, py, pressed, ms, tilt, target, color]) =>
+            (globalThis as unknown as EncoderWindow).__t3Recorder?.cursor(
+              px,
+              py,
+              pressed,
+              ms,
+              tilt,
+              target,
+              color,
             ),
-          );
-        return encoder
-          ?.evaluate(
-            ([px, py, click]) =>
-              (globalThis as unknown as EncoderWindow).__t3Recorder?.cursor(px, py, click),
-            [x, y, next === "click"] as const,
-          )
-          .catch(Function.constVoid);
-      };
-      // A recording dispatches only once its cursor glide lands, so the video and the page agree.
-      // The glide starts when the encoder page runs the call, so the wait starts after it has.
-      // A closing or stalled encoder never answers, so that wait is capped at one glide.
-      const glideMs = encoder ? ServerBrowserPage.RECORDING_CURSOR_GLIDE_MS : AGENT_CURSOR_MOVE_MS;
-      const moved = show("move");
-      if (watched) {
-        await Promise.race([moved, sleepUntil(Date.now() + glideMs)]);
-        await sleepUntil(Date.now() + glideMs);
-      }
-      if (phase !== "click") return;
-      void show("click");
-      if (watched) await sleepUntil(Date.now() + AGENT_CURSOR_CLICK_LEAD_MS);
+          [
+            point.x,
+            point.y,
+            click,
+            glide.durationMs,
+            glide.tiltDeg,
+            point.target,
+            Array.from(tab.viewers).find((v) => !v.paused && v.cursorColor)?.cursorColor,
+          ] as const,
+        )
+        .catch(Function.constVoid);
     };
+  const releaseAgentCursors = (threadId: string) => {
+    for (const tab of tabs.values()) {
+      if (tab.threadId !== threadId || tab.agentCursor === null) continue;
+      pushPointer(tab, "release", tab.agentCursor);
+      tab.agentCursor = null;
+    }
+  };
 
   const recordAction = <A>(tab: ServerTab, action: string, run: () => Promise<A>): Promise<A> => {
     const event: {
@@ -3058,7 +3101,9 @@ const make = Effect.gen(function* () {
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
         const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
-        if (!existing) closeIdleAgentTabs();
+        const reveal = open.open ?? open.show;
+        const background = !reuse && reveal === false && open.profileId !== undefined;
+        if (!existing && !background) closeIdleAgentTabs();
         const tab =
           existing ??
           (await runPromise(
@@ -3071,7 +3116,7 @@ const make = Effect.gen(function* () {
                 reveal: false,
                 automationOwner: request.agentSessionId,
               },
-              { reclaimIdleSlot: true },
+              { reclaimIdleSlot: !background, background },
             ),
           ));
         if (existing?.dialog)
@@ -3259,6 +3304,391 @@ const make = Effect.gen(function* () {
     );
   };
 
+  const snapshotInputOf = (tab: ServerTab): ServerBrowserPage.SnapshotInput => ({
+    ...tab,
+    renderScale: tab.desktop ? "display" : RENDER_SCALE,
+    hasPendingDialog: () => tab.dialog !== null,
+  });
+
+  const readChangesSafe = async (
+    tab: ServerTab,
+    timeoutMs: number,
+    options: ServerBrowserPage.ReadChangesOptions = {},
+  ): Promise<ServerBrowserPage.ReadChangesResult> => {
+    try {
+      return await ServerBrowserPage.readChanges(snapshotInputOf(tab), {
+        ...options,
+        timeoutMs,
+      });
+    } catch {
+      return {
+        url: tab.page.isClosed() ? "" : ServerBrowserPage.withoutDataPayload(tab.page.url()),
+        title: "",
+        loading: tab.loading,
+        changes: tab.loading
+          ? "(navigation in progress; call preview_snapshot once loaded)"
+          : "(page busy; call preview_snapshot to inspect)",
+        consoleEntries: [],
+        networkEntries: [],
+      };
+    }
+  };
+
+  const runActionWithChanges = async <A>(
+    tab: ServerTab,
+    rawInput: unknown,
+    deadlineMs: number,
+    action: () => Promise<A>,
+  ) => {
+    const result = await action();
+    if (
+      typeof rawInput === "object" &&
+      rawInput !== null &&
+      "returnChanges" in rawInput &&
+      rawInput.returnChanges === false
+    ) {
+      return result;
+    }
+    const remaining = Math.max(1_000, Math.floor(deadlineMs - performance.now()));
+    const readback = await readChangesSafe(tab, remaining, { keepRefs: true });
+    const selected =
+      typeof result === "object" &&
+      result !== null &&
+      "selected" in result &&
+      Array.isArray((result as { selected?: unknown }).selected)
+        ? { selected: (result as { selected: Array<string> }).selected }
+        : {};
+    return { ...readback, ...selected };
+  };
+
+  const boundBatchResult = (result: PreviewAutomationBatchResult): PreviewAutomationBatchResult => {
+    const omitted: Array<string> = [];
+    const mutableSteps: Array<{
+      -readonly [K in keyof PreviewAutomationBatchStepResult]: PreviewAutomationBatchStepResult[K];
+    }> = result.steps.map((step) => ({ ...step }));
+    const copy: {
+      -readonly [K in keyof PreviewAutomationBatchResult]: PreviewAutomationBatchResult[K];
+    } = {
+      ...result,
+      steps: mutableSteps,
+      consoleEntries: [...result.consoleEntries],
+      networkEntries: [...result.networkEntries],
+    };
+    const sizeOf = () =>
+      Buffer.byteLength(JSON.stringify(omitted.length > 0 ? { ...copy, omitted } : copy), "utf8");
+    if (sizeOf() <= MAX_BATCH_RESULT_BYTES) return result;
+    if (copy.networkEntries.length > 0) {
+      omitted.push(`${copy.networkEntries.length} networkEntries`);
+      copy.networkEntries = [];
+    }
+    if (sizeOf() > MAX_BATCH_RESULT_BYTES && copy.consoleEntries.length > 0) {
+      omitted.push(`${copy.consoleEntries.length} consoleEntries`);
+      copy.consoleEntries = [];
+    }
+    for (const step of mutableSteps) {
+      if (sizeOf() <= MAX_BATCH_RESULT_BYTES) break;
+      if (step.snapshot && step.snapshot.length > 1_000) {
+        step.snapshot = `${graphemePrefix(step.snapshot, 1_000)}…`;
+        omitted.push(`step ${step.index} snapshot truncated`);
+      }
+      if (sizeOf() > MAX_BATCH_RESULT_BYTES && step.value !== undefined) {
+        const text = JSON.stringify(step.value);
+        if (text.length > 1_000) {
+          step.value = `${graphemePrefix(text, 1_000)}…`;
+          omitted.push(`step ${step.index} value truncated`);
+        }
+      }
+    }
+    if (sizeOf() > MAX_BATCH_RESULT_BYTES && typeof copy.changes === "string") {
+      const budget = Math.max(
+        2_000,
+        copy.changes.length - (sizeOf() - MAX_BATCH_RESULT_BYTES) - 200,
+      );
+      copy.changes = `${graphemePrefix(copy.changes, budget)}…`;
+      omitted.push(`changes after ${budget} characters`);
+    }
+    if (sizeOf() > MAX_BATCH_RESULT_BYTES && typeof copy.accessibilityTree === "string") {
+      const budget = Math.max(
+        2_000,
+        copy.accessibilityTree.length - (sizeOf() - MAX_BATCH_RESULT_BYTES) - 200,
+      );
+      copy.accessibilityTree = `${graphemePrefix(copy.accessibilityTree, budget)}…`;
+      omitted.push(`accessibilityTree after ${budget} characters`);
+    }
+    return omitted.length > 0 ? { ...copy, omitted } : copy;
+  };
+
+  const executeBatch = async (
+    tab: ServerTab,
+    batchInput: PreviewAutomationBatchInput,
+    requestDeadlineMs: number,
+  ): Promise<PreviewAutomationBatchResult> => {
+    const batchDeadlineMs = Math.min(
+      requestDeadlineMs,
+      performance.now() + (batchInput.timeoutMs ?? 30_000),
+    );
+    const stopOnError = batchInput.stopOnError ?? true;
+    const readAfter = batchInput.readAfter ?? "diff";
+    const controlGeneration = tab.control.generation;
+    const stepResults: Array<PreviewAutomationBatchStepResult> = [];
+    let completedSteps = 0;
+    let failedStepIndex: number | undefined;
+    let dialogPending = false;
+    let lastSnapshotStep: ServerBrowserPage.ReadChangesResult | undefined;
+
+    for (let index = 0; index < batchInput.steps.length; index += 1) {
+      const step = batchInput.steps[index]!;
+      if (tab.control.generation !== controlGeneration) {
+        throw new BrowserControlInterrupted({
+          message: "Browser control changed while executing the batch.",
+          reason: "interrupted",
+        });
+      }
+      if (tab.dialog !== null) {
+        dialogPending = true;
+        stepResults.push({ index, action: step.action, status: "skipped", durationMs: 0 });
+        continue;
+      }
+      if (tab.page.isClosed()) {
+        stepResults.push({ index, action: step.action, status: "skipped", durationMs: 0 });
+        continue;
+      }
+      const remainingMs = Math.floor(batchDeadlineMs - performance.now());
+      if (remainingMs <= 0) {
+        failedStepIndex ??= index;
+        stepResults.push({
+          index,
+          action: step.action,
+          status: "failed",
+          durationMs: 0,
+          error: {
+            tag: "PreviewAutomationTimeoutError",
+            message: "Batch timeout exceeded before this step could start.",
+          },
+        });
+        if (stopOnError) {
+          for (let rest = index + 1; rest < batchInput.steps.length; rest += 1) {
+            stepResults.push({
+              index: rest,
+              action: batchInput.steps[rest]!.action,
+              status: "skipped",
+              durationMs: 0,
+            });
+          }
+          break;
+        }
+        continue;
+      }
+      const stepTimeout = Math.max(1, Math.min(step.timeoutMs ?? remainingMs, remainingMs));
+      const startedAt = performance.now();
+      lastSnapshotStep = undefined;
+      try {
+        let selected: Array<string> | undefined;
+        let snapshotText: string | undefined;
+        let snapshotReason: ServerBrowserPage.ReadChangesResult["reason"];
+        let value: unknown;
+
+        switch (step.action) {
+          case "click":
+            await recordAction(tab, "click", () =>
+              ServerBrowserPage.click(
+                tab.page,
+                { ...step, timeoutMs: stepTimeout } as PreviewAutomationClickInput,
+                pointerFor(tab),
+              ),
+            );
+            break;
+          case "type":
+            await recordAction(tab, "type", () =>
+              ServerBrowserPage.type(
+                tab.page,
+                { ...step, timeoutMs: stepTimeout } as PreviewAutomationTypeInput,
+                pointerFor(tab),
+              ),
+            );
+            break;
+          case "hover":
+            await recordAction(tab, "hover", () =>
+              ServerBrowserPage.hover(
+                tab.page,
+                { ...step, timeoutMs: stepTimeout } as PreviewAutomationHoverInput,
+                pointerFor(tab),
+              ),
+            );
+            break;
+          case "select": {
+            const res = await recordAction(tab, "select", () =>
+              ServerBrowserPage.select(
+                tab.page,
+                { ...step, timeoutMs: stepTimeout } as PreviewAutomationSelectInput,
+                pointerFor(tab),
+              ),
+            );
+            selected = [...res.selected];
+            break;
+          }
+          case "drag":
+            await recordAction(tab, "drag", () =>
+              ServerBrowserPage.drag(
+                tab.page,
+                { ...step, timeoutMs: stepTimeout } as PreviewAutomationDragInput,
+                pointerFor(tab),
+              ),
+            );
+            break;
+          case "upload":
+            await recordAction(tab, "upload", () =>
+              uploadFiles(tab, {
+                ...step,
+                timeoutMs: stepTimeout,
+              } as PreviewAutomationUploadInput),
+            );
+            break;
+          case "press":
+            await recordAction(tab, "press", () =>
+              ServerBrowserPage.press(tab.page, step as PreviewAutomationPressInput, stepTimeout),
+            );
+            break;
+          case "scroll":
+            await recordAction(tab, "scroll", () =>
+              ServerBrowserPage.scroll(tab.page, step as PreviewAutomationScrollInput, stepTimeout),
+            );
+            break;
+          case "waitFor":
+            await ServerBrowserPage.waitFor(tab.page, {
+              ...step,
+              timeoutMs: stepTimeout,
+            } as PreviewAutomationWaitForInput);
+            break;
+          case "navigate": {
+            const url = step.url ? normalizePreviewUrl(step.url) : undefined;
+            if (!url) {
+              throw new ServerBrowserPage.ServerBrowserOperationError({
+                tag: "PreviewAutomationExecutionError",
+                message: "Batch navigate step requires a url.",
+              });
+            }
+            await recordAction(tab, "navigate", () =>
+              navigate(tab, url, step.readiness ?? "load", stepTimeout),
+            );
+            break;
+          }
+          case "snapshot": {
+            const read = await ServerBrowserPage.readChanges(snapshotInputOf(tab), {
+              mode: step.mode ?? "diff",
+              filter: step.filter,
+              timeoutMs: stepTimeout,
+            });
+            lastSnapshotStep = read;
+            snapshotText = read.changes ?? String(read.accessibilityTree ?? "");
+            snapshotReason = read.reason;
+            break;
+          }
+          case "webmcp": {
+            if (!step.tool) {
+              throw new ServerBrowserPage.ServerBrowserOperationError({
+                tag: "PreviewAutomationExecutionError",
+                message: "Batch webmcp step requires a tool name.",
+              });
+            }
+            const res = await recordAction(tab, "webmcpCall", async () => {
+              const mask = await ServerBrowserPage.readMasker(tab.page, tab.cdp);
+              return ServerBrowserWebMcp.callTool(
+                tab.page,
+                tab.cdp,
+                { name: step.tool!, arguments: step.arguments, timeoutMs: stepTimeout },
+                stepTimeout,
+                mask,
+              );
+            });
+            value = res.value;
+            break;
+          }
+        }
+        completedSteps += 1;
+        stepResults.push({
+          index,
+          action: step.action,
+          status: "succeeded",
+          durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+          ...(selected !== undefined ? { selected } : {}),
+          ...(snapshotText !== undefined ? { snapshot: snapshotText } : {}),
+          ...(snapshotReason !== undefined ? { reason: snapshotReason } : {}),
+          ...(value !== undefined ? { value } : {}),
+        });
+        if (tab.dialog !== null) dialogPending = true;
+      } catch (cause) {
+        const opError = ServerBrowserPage.toOperationError(cause, stepTimeout);
+        failedStepIndex ??= index;
+        stepResults.push({
+          index,
+          action: step.action,
+          status: "failed",
+          durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
+          error: { tag: opError.tag, message: opError.message },
+        });
+        if (stopOnError) {
+          for (let rest = index + 1; rest < batchInput.steps.length; rest += 1) {
+            stepResults.push({
+              index: rest,
+              action: batchInput.steps[rest]!.action,
+              status: "skipped",
+              durationMs: 0,
+            });
+          }
+          break;
+        }
+      }
+    }
+
+    const shouldReadFinal =
+      readAfter !== "none" &&
+      lastSnapshotStep === undefined &&
+      !dialogPending &&
+      !tab.page.isClosed();
+    const finalRead = shouldReadFinal
+      ? await readChangesSafe(
+          tab,
+          Math.max(1_000, Math.floor(batchDeadlineMs - performance.now())),
+          {
+            mode: readAfter,
+            filter: batchInput.filter,
+            keepRefs: readAfter !== "full",
+          },
+        )
+      : lastSnapshotStep;
+
+    const url =
+      finalRead?.url ??
+      (tab.page.isClosed() ? "" : ServerBrowserPage.withoutDataPayload(tab.page.url()));
+    const title = finalRead?.title ?? "";
+    const loading = finalRead?.loading ?? tab.loading;
+
+    return boundBatchResult({
+      ok: failedStepIndex === undefined,
+      completedSteps,
+      totalSteps: batchInput.steps.length,
+      ...(failedStepIndex === undefined ? {} : { failedStepIndex }),
+      url,
+      title,
+      loading,
+      ...(dialogPending || finalRead?.dialogPending ? { dialogPending: true } : {}),
+      steps: stepResults,
+      ...(lastSnapshotStep === undefined && finalRead?.changes !== undefined
+        ? { changes: finalRead.changes }
+        : {}),
+      ...(lastSnapshotStep === undefined && finalRead?.accessibilityTree !== undefined
+        ? { accessibilityTree: finalRead.accessibilityTree }
+        : {}),
+      ...(lastSnapshotStep === undefined && finalRead?.reason !== undefined
+        ? { reason: finalRead.reason }
+        : {}),
+      consoleEntries: finalRead?.consoleEntries ?? [],
+      networkEntries: finalRead?.networkEntries ?? [],
+      ...(finalRead?.webmcpTools ? { webmcpTools: finalRead.webmcpTools } : {}),
+    });
+  };
+
   const executeTabOperation = async (
     tab: ServerTab,
     request: PreviewAutomationRequest,
@@ -3368,51 +3798,108 @@ const make = Effect.gen(function* () {
       case "snapshot": {
         const snapshotInput = input as PreviewAutomationSnapshotInput | undefined;
         const rendering = {
-          ...tab,
-          renderScale: tab.desktop ? "display" : RENDER_SCALE,
+          ...snapshotInputOf(tab),
           fullScreenshot: snapshotInput?.fullScreenshot,
         } as const;
-        const snapshot = await withScreencastsPaused(tab, () =>
+        // Text-only snapshots skip frame capture entirely, so live screencasts stay running.
+        const snapshot =
           snapshotInput?.pixelsRequired === false
-            ? ServerBrowserPage.snapshotMetadata(rendering)
-            : ServerBrowserPage.snapshot(rendering),
-        );
+            ? await ServerBrowserPage.snapshotText(rendering)
+            : await withScreencastsPaused(tab, () => ServerBrowserPage.snapshot(rendering));
         const loadError = loadErrorOf(tab);
         return loadError ? { ...snapshot, url: loadError.url, loadError } : snapshot;
       }
       case "click":
-        await recordAction(tab, "click", () =>
-          ServerBrowserPage.click(tab.page, input as PreviewAutomationClickInput, pointerFor(tab)),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "click", () =>
+            ServerBrowserPage.click(
+              tab.page,
+              input as PreviewAutomationClickInput,
+              pointerFor(tab),
+            ),
+          ),
         );
-        return undefined;
       case "hover":
-        return recordAction(tab, "hover", () =>
-          ServerBrowserPage.hover(tab.page, input as PreviewAutomationHoverInput, pointerFor(tab)),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "hover", () =>
+            ServerBrowserPage.hover(
+              tab.page,
+              input as PreviewAutomationHoverInput,
+              pointerFor(tab),
+            ),
+          ),
         );
       case "select":
-        return recordAction(tab, "select", () =>
-          ServerBrowserPage.select(tab.page, input as PreviewAutomationSelectInput),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "select", () =>
+            ServerBrowserPage.select(
+              tab.page,
+              input as PreviewAutomationSelectInput,
+              pointerFor(tab),
+            ),
+          ),
         );
       case "drag":
-        return recordAction(tab, "drag", () =>
-          ServerBrowserPage.drag(tab.page, input as PreviewAutomationDragInput, pointerFor(tab)),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "drag", () =>
+            ServerBrowserPage.drag(tab.page, input as PreviewAutomationDragInput, pointerFor(tab)),
+          ),
         );
       case "upload":
-        return recordAction(tab, "upload", () =>
-          uploadFiles(tab, input as PreviewAutomationUploadInput),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "upload", () =>
+            uploadFiles(tab, input as PreviewAutomationUploadInput),
+          ),
         );
       case "type":
-        return recordAction(tab, "type", () =>
-          ServerBrowserPage.type(tab.page, input as PreviewAutomationTypeInput),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "type", () =>
+            ServerBrowserPage.type(tab.page, input as PreviewAutomationTypeInput, pointerFor(tab)),
+          ),
         );
       case "press":
-        return recordAction(tab, "press", () =>
-          ServerBrowserPage.press(tab.page, input as PreviewAutomationPressInput, timeoutMs),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "press", () =>
+            ServerBrowserPage.press(tab.page, input as PreviewAutomationPressInput, timeoutMs),
+          ),
         );
       case "scroll":
-        return recordAction(tab, "scroll", () =>
-          ServerBrowserPage.scroll(tab.page, input as PreviewAutomationScrollInput, timeoutMs),
+        return runActionWithChanges(tab, input, deadlineMs, () =>
+          recordAction(tab, "scroll", () =>
+            ServerBrowserPage.scroll(tab.page, input as PreviewAutomationScrollInput, timeoutMs),
+          ),
         );
+      case "batch":
+        return executeBatch(tab, input as PreviewAutomationBatchInput, deadlineMs);
+      case "webmcpList":
+        return ServerBrowserWebMcp.listTools(tab.page, tab.cdp);
+      case "webmcpCall": {
+        const callInput = input as PreviewAutomationWebMcpCallInput;
+        const remaining = Math.max(1, Math.floor(deadlineMs - performance.now()));
+        const timeoutMs = Math.min(callInput.timeoutMs ?? remaining, remaining);
+        const result = await recordAction(tab, "webmcpCall", async () => {
+          const mask = await ServerBrowserPage.readMasker(tab.page, tab.cdp);
+          return ServerBrowserWebMcp.callTool(tab.page, tab.cdp, callInput, timeoutMs, mask);
+        });
+        if (callInput.returnChanges !== true) return result;
+        const readback = await readChangesSafe(
+          tab,
+          Math.max(1_000, Math.floor(deadlineMs - performance.now())),
+        );
+        return {
+          ...result,
+          url: readback.url || result.url,
+          title: readback.title || result.title,
+          ...(readback.dialogPending ? { dialogPending: true } : {}),
+          ...(readback.changes !== undefined ? { changes: readback.changes } : {}),
+          ...(readback.accessibilityTree !== undefined
+            ? { accessibilityTree: readback.accessibilityTree }
+            : {}),
+          ...(readback.reason !== undefined ? { reason: readback.reason } : {}),
+          consoleEntries: readback.consoleEntries,
+          networkEntries: readback.networkEntries,
+        };
+      }
       case "evaluate":
         return ServerBrowserPage.evaluate(
           tab.page,
@@ -3693,10 +4180,19 @@ const make = Effect.gen(function* () {
         }
         return;
       case "resize": {
+        if (!tab.viewers.has(viewer)) return;
         const width = Math.min(Math.round(num(message.width)), 3840);
         const height = Math.min(Math.round(num(message.height)), 2160);
         if (width < 100 || height < 100) return;
-        viewer.requestedSize = { width, height, order: ++viewerResizeOrder };
+        viewer.requestedSize = { width, height };
+        // Keep one sizing viewer across handoffs; passive viewers must not fight over layout.
+        if (tab.control.controller === viewer.id || tab.sizeViewer === null)
+          tab.sizeViewer = viewer;
+        if (
+          tab.sizeViewer !== viewer ||
+          (tab.control.controller !== null && tab.control.controller !== viewer.id)
+        )
+          return;
         if (tab.setting._tag !== "fill") return;
         if (tab.desktop) {
           offerViewerSize(tab, { width, height });
@@ -4039,6 +4535,14 @@ const make = Effect.gen(function* () {
     yield* Effect.acquireRelease(
       Effect.sync(() => {
         tab.viewers.add(viewer);
+        // A viewer opened mid-turn finds the cursor parked where the agent left it.
+        if (tab.agentCursor !== null)
+          viewer.push({
+            _tag: "pointer",
+            phase: "move",
+            ...tab.agentCursor,
+            sequence: ++pointerSequence,
+          });
         syncPainting(tab);
         if (!viewer.paused) tab.onViewerActive?.();
         reportLiveTabs();
@@ -4051,7 +4555,26 @@ const make = Effect.gen(function* () {
             viewer.requestedSize = null;
           });
           syncPainting(tab);
-          if (tab.desktop && !tab.closing) await applySetting(tab, tab.setting);
+          try {
+            await tab.control.system(async () => {
+              if (tab.sizeViewer === viewer) {
+                tab.sizeViewer =
+                  [...tab.viewers].find((candidate) => candidate.requestedSize !== null) ?? null;
+                if (
+                  tab.setting._tag === "fill" &&
+                  (tab.sizeViewer || (tab.desktop && !tab.closing))
+                )
+                  await applySetting(tab, tab.setting);
+              } else if (tab.desktop && !tab.closing) {
+                await applySetting(tab, tab.setting);
+              }
+            });
+          } catch {
+            if (tab.sizeViewer === viewer) {
+              tab.sizeViewer =
+                [...tab.viewers].find((candidate) => candidate.requestedSize !== null) ?? null;
+            }
+          }
           broadcastControl(tab);
           reportLiveTabs();
         }),
@@ -4208,6 +4731,11 @@ const make = Effect.gen(function* () {
           const message = asRecord(raw);
           if (!message) return;
           try {
+            if (message.type === "cursorColor") {
+              if (typeof message.color === "string" && /^#[0-9a-f]{6}$/i.test(message.color))
+                viewer.cursorColor = message.color;
+              return;
+            }
             if (message.type === "takeControl") {
               const taking = tab.control.take(viewer.id);
               broadcastControl(tab);
@@ -4238,6 +4766,8 @@ const make = Effect.gen(function* () {
                 ...(typeof message.username === "string" ? { username: message.username } : {}),
                 ...(typeof message.password === "string" ? { password: message.password } : {}),
               });
+            } else if (message.type === "resize") {
+              await tab.control.system(() => dispatchViewerInput(tab, session, viewer, message));
             } else {
               const dispatch = async (input: Record<string, unknown>) => {
                 await dispatchViewerInput(tab, session, viewer, input);
@@ -4311,7 +4841,11 @@ const make = Effect.gen(function* () {
   );
   // The desktop keeps the tabs an agent uses focused until its turn ends, not just per command.
   yield* Stream.fromSubscription(agentTurns).pipe(
-    Stream.runForEach((change) => desktopChannel.turn(change.threadId, change.active)),
+    Stream.runForEach((change) =>
+      Effect.sync(() => {
+        if (!change.active) releaseAgentCursors(change.threadId);
+      }).pipe(Effect.andThen(desktopChannel.turn(change.threadId, change.active))),
+    ),
     Effect.forkScoped,
   );
   // Reconnect returned pages immediately so all clients keep receiving URL and title changes.

@@ -19,9 +19,12 @@ import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { AuthFilesystemReadScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  clampReadAloudSpeed,
   CloudSpeechSynthesisProvider,
   READ_ALOUD_LABELS,
-  READ_ALOUD_SPEEDS,
+  READ_ALOUD_MAX_SPEED,
+  READ_ALOUD_MIN_SPEED,
+  READ_ALOUD_SPEED_STEP,
   EMPTY_SPEECH_SYNTHESIS_CATALOG,
   WORD_TIMING_MODEL_ID,
   type ReadAloudSettings,
@@ -45,6 +48,8 @@ import {
   CheckIcon,
   DownloadIcon,
   KeyRoundIcon,
+  MinusIcon,
+  PlusIcon,
   StarIcon,
   Trash2Icon,
   UnplugIcon,
@@ -966,25 +971,49 @@ export function ReadAloudSettingsSection() {
           <SettingsRow
             title={gt`Speed`}
             devicePreference
-            description={gt`Playback speed.`}
+            description={gt`Playback speed from 0.5× to 4.5×.`}
             control={
-              <Select
-                value={String(settings.speed)}
-                onValueChange={(value) => {
-                  if (value) change({ speed: Number(value) });
-                }}
-              >
-                <SelectTrigger size="sm" aria-label={gt`Read-aloud speed`}>
-                  <SelectValue>{speedFormat.format(settings.speed)}×</SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {READ_ALOUD_SPEEDS.map((speed) => (
-                    <SelectItem key={speed} value={String(speed)}>
-                      {speedFormat.format(speed)}×
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="outline"
+                  aria-label={gt`Decrease reading speed`}
+                  disabled={settings.speed <= READ_ALOUD_MIN_SPEED}
+                  onClick={() =>
+                    change({ speed: clampReadAloudSpeed(settings.speed - READ_ALOUD_SPEED_STEP) })
+                  }
+                >
+                  <MinusIcon className="size-3" aria-hidden />
+                </Button>
+                <input
+                  type="range"
+                  min={READ_ALOUD_MIN_SPEED}
+                  max={READ_ALOUD_MAX_SPEED}
+                  step={READ_ALOUD_SPEED_STEP}
+                  value={clampReadAloudSpeed(settings.speed)}
+                  aria-label={gt`Read-aloud speed`}
+                  onChange={(event) =>
+                    change({ speed: clampReadAloudSpeed(Number(event.target.value)) })
+                  }
+                  className="h-1.5 w-28 cursor-pointer accent-primary"
+                />
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="outline"
+                  aria-label={gt`Increase reading speed`}
+                  disabled={settings.speed >= READ_ALOUD_MAX_SPEED}
+                  onClick={() =>
+                    change({ speed: clampReadAloudSpeed(settings.speed + READ_ALOUD_SPEED_STEP) })
+                  }
+                >
+                  <PlusIcon className="size-3" aria-hidden />
+                </Button>
+                <span className="min-w-10 text-right text-sm font-medium tabular-nums">
+                  {speedFormat.format(clampReadAloudSpeed(settings.speed))}×
+                </span>
+              </div>
             }
           />
           {prepared && catalog.wordTimingModel && (

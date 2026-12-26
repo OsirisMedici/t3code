@@ -788,6 +788,11 @@ export interface RunExecutionServiceV2StartRootRunInput {
     OrchestrationV2ProviderThread | undefined,
     ProviderAdapter.ProviderAdapterError
   >;
+  readonly onRunCompleted?: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: OrchestrationV2Run["id"];
+    readonly driver: ProviderTerminalEvent["driver"];
+  }) => Effect.Effect<void>;
   readonly message: ProviderAdapter.ProviderAdapterTurnMessage;
   /** Joins the write that stores the provider's turn, which then waits until the prompt is taken. */
   readonly onPromptAccepted?: Effect.Effect<
@@ -909,6 +914,7 @@ export const layer: Layer.Layer<
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
         readonly refreshAfterTurn: Effect.Effect<void>;
+        readonly onRunCompleted?: RunExecutionServiceV2StartRootRunInput["onRunCompleted"];
         readonly writeIfRunCurrent?: {
           readonly activeAttemptId: RunAttemptId;
           readonly expectedStatus: OrchestrationV2Run["status"];
@@ -1293,6 +1299,13 @@ export const layer: Layer.Layer<
               }),
         });
         yield* input.refreshAfterTurn;
+        if (input.terminal.status === "completed" && input.onRunCompleted !== undefined) {
+          yield* input.onRunCompleted({
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            driver: input.terminal.driver,
+          });
+        }
         return true;
       },
     );
@@ -1591,6 +1604,9 @@ export const layer: Layer.Layer<
                 terminal: settledTerminal,
                 failureItemPersisted: settledTerminal.status === "failed",
                 refreshAfterTurn,
+                ...(input.onRunCompleted === undefined
+                  ? {}
+                  : { onRunCompleted: input.onRunCompleted }),
               });
             },
             (effect) =>

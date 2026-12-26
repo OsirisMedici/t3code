@@ -36,6 +36,7 @@ import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/w
 import { readThreadPreviewState, setActivePreviewTab } from "../../previewStateStore";
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
+import { hiddenBackgroundPreviewSessions } from "../preview/backgroundPreviewTabs";
 import { focusActivePanelTerminal, focusTerminal } from "../../lib/terminalFocus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { subscribePreviewAction } from "../preview/previewActionBus";
@@ -132,8 +133,28 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     open(activeThreadRef, "diff");
   };
   const onToggleDiffStable = useStableCallback(onToggleDiff);
+  const revealHiddenBackgroundTabs = (): boolean => {
+    if (!activeThreadRef) return false;
+    const panels = useRightPanelStore.getState();
+    const { surfaces } = selectThreadRightPanelState(panels.byThreadKey, activeThreadRef);
+    const hidden = hiddenBackgroundPreviewSessions(
+      readThreadPreviewState(activeThreadRef),
+      surfaces,
+    );
+    if (hidden.length === 0) return false;
+    // Open older hidden tabs first so the most active background tab becomes active.
+    for (const tab of [...hidden].reverse()) {
+      panels.openBrowser(activeThreadRef, tab.tabId);
+    }
+    setActivePreviewTab(activeThreadRef, hidden[0]!.tabId);
+    dockFloatingPreviewInPanel(activeThreadRef);
+    return true;
+  };
   const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
     if (!activeThreadRef || !canOperatePreview) return;
+    if (profileId === undefined && duplicateFrom === undefined && revealHiddenBackgroundTabs()) {
+      return;
+    }
     void addBrowserSurface({
       threadRef: activeThreadRef,
       openPreview,
@@ -225,6 +246,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       return;
     }
     if (!canOperatePreview) return;
+    if (revealHiddenBackgroundTabs()) {
+      return;
+    }
     const panelSurface = selectSelectedRightPanelSurface(
       useRightPanelStore.getState().byThreadKey,
       activeThreadRef,
@@ -235,6 +259,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     );
     if (tabId) {
       useRightPanelStore.getState().openBrowser(activeThreadRef, tabId);
+
       dockFloatingPreviewInPanel(activeThreadRef);
     } else {
       createBrowserSurface();

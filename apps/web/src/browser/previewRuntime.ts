@@ -15,6 +15,7 @@ import {
 } from "~/state/entities";
 import { environmentServerConfigsAtom } from "~/state/server";
 
+import { useServerTabHosts } from "./serverTabHost";
 import { tunnelsEnvironmentLoopback } from "./browserTargetResolver";
 
 /** Whether this desktop loads the environment's localhost itself: it is local, or its tunnel is on. */
@@ -81,8 +82,15 @@ export function rendersServerTabNatively(
 }
 
 export function useRendersServerTabNatively(
-  environmentId: EnvironmentId,
+  environmentId: EnvironmentId | null,
   snapshot: Pick<PreviewSessionSnapshot, "runtime" | "headless"> | null | undefined,
+  runtimeTabId: string | null,
 ): boolean {
-  return rendersServerTabNatively(environmentId, useAtomValue(primaryEnvironmentIdAtom), snapshot);
+  const primary = useAtomValue(primaryEnvironmentIdAtom);
+  const viewer = useServerTabHosts(
+    (hosts) => runtimeTabId !== null && hosts.get(runtimeTabId) === "viewer",
+  );
+  return (
+    environmentId !== null && !viewer && rendersServerTabNatively(environmentId, primary, snapshot)
+  );
 }

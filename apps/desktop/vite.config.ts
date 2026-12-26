@@ -35,6 +35,21 @@ const publicConfigDefine = {
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
 };
 
+// The packaged app has no workspace installation. A missing link must fail the build.
+const checkDesktopImports = (): Rolldown.Plugin => ({
+  name: "t3code:check-desktop-imports",
+  generateBundle(_, bundle) {
+    for (const chunk of Object.values(bundle)) {
+      if (chunk.type !== "chunk") continue;
+      for (const id of [...chunk.imports, ...chunk.dynamicImports]) {
+        if (id.startsWith("@t3tools/") || id === "effect" || id.startsWith("effect/")) {
+          this.error(`Unbundled desktop dependency in ${chunk.fileName}: ${id}`);
+        }
+      }
+    }
+  },
+});
+
 // vp pack uses Rolldown directly, without Vite's ?raw loader.
 const rawAssets: Rolldown.Plugin = {
   name: "t3code:raw-assets",
@@ -132,7 +147,7 @@ export default defineConfig({
       },
       outputOptions: { codeSplitting: false },
       entry: ["src/main.ts"],
-      plugins: [rawAssets],
+      plugins: [rawAssets, checkDesktopImports()],
       clean: true,
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
@@ -157,6 +172,7 @@ export default defineConfig({
         "src/snapShot/SnapShotAccessibilityWorker.ts",
       ],
       clean: false,
+      plugins: [checkDesktopImports()],
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
         neverBundle: isMainProcessExternal,
@@ -196,9 +212,12 @@ export default defineConfig({
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/preview-pick-preload.ts"],
-      plugins: [pageWorldFunction()],
+      plugins: [pageWorldFunction(), checkDesktopImports()],
       deps: {
-        alwaysBundle: (id) => id === "@t3tools/shared/keybindingMatching",
+        alwaysBundle: (id) =>
+          id === "@t3tools/shared/keybindingMatching" ||
+          id === "@t3tools/shared/agentCursor" ||
+          id === "@t3tools/shared/agentCursorDom",
       },
     },
     {

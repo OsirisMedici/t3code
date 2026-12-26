@@ -46,12 +46,19 @@ function versionCore(version: string): string {
   return version.replace(/[-+].*$/, "");
 }
 
+// Fork Nightlies append a three-digit desktop revision to the official CLI build number.
+export function serverReleaseVersion(version: string): string {
+  return import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY === "OsirisMedici/t3code"
+    ? version.replace(/^(\d+\.\d+\.\d+-nightly\.\d{8}\.\d{4,6})\d{3}$/, "$1")
+    : version;
+}
+
 export function resolveVersionMismatch(
   serverVersion: string | null | undefined,
   clientVersion: string = APP_VERSION,
   resolve: MessageResolver = mSource,
 ): VersionMismatch | null {
-  const normalizedClientVersion = normalizeVersion(clientVersion);
+  const normalizedClientVersion = serverReleaseVersion(clientVersion.trim());
   const normalizedServerVersion = normalizeVersion(serverVersion);
   if (!normalizedClientVersion || !normalizedServerVersion) {
     return null;

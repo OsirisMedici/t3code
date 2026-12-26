@@ -14,6 +14,7 @@ import type { ReferenceAutolink } from "@t3tools/client-runtime/source-control-c
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
+import { separateInterruptingOrderedLists } from "@t3tools/shared/markdownOrderedLists";
 import { ascendingRangeLookup, type MarkdownRange } from "@t3tools/shared/markdownRanges";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
 import {
@@ -2027,15 +2028,24 @@ export function wordsHast(markdown: string, options: WordsHastOptions): Root {
   const text = options.questions === true ? blankCodexQuestionFences(markdown) : markdown;
   const renderOptions = wordsOptions(options);
   const insights = options.insights ? insightSource(text, renderOptions) : null;
-  const source = insights?.source ?? text;
+  const baseSource = insights?.source ?? text;
+  const orderedLists = separateInterruptingOrderedLists(baseSource);
+  const source = orderedLists?.source ?? baseSource;
   const walk = walks(source, options, renderOptions, insights?.marker)();
-  const hast = chatHast(insights?.tree ?? parse(source, renderOptions), walk);
-  if (insights) {
-    restorePositions(hast, insights.toOriginal);
+  const tree = orderedLists
+    ? parse(source, renderOptions)
+    : (insights?.tree ?? parse(source, renderOptions));
+  const hast = chatHast(tree, walk);
+  const toOriginal =
+    orderedLists && insights
+      ? (offset: number) => insights.toOriginal(orderedLists.toOriginal(offset))
+      : (orderedLists?.toOriginal ?? insights?.toOriginal);
+  if (toOriginal) {
+    restorePositions(hast, toOriginal);
     // Stashed math sits outside the tree, and its wrapper copies the offsets when restored.
     restorePositions(
       { type: "root", children: [...walk.math.values()].map((entry) => entry.svg) },
-      insights.toOriginal,
+      toOriginal,
     );
   }
   if (walk.math.size > 0) restoreMath(hast, walk.math);

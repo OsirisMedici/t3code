@@ -3,6 +3,7 @@
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import type { BrowserRecordingFrameRate } from "@t3tools/contracts/preview";
 import type {
+  PreviewAutomationChangeReason,
   PreviewAutomationClickInput,
   PreviewAutomationConsoleEntry,
   PreviewAutomationDragInput,
@@ -16,10 +17,12 @@ import type {
   PreviewAutomationSnapshot,
   PreviewAutomationSnapshotMetadata,
   PreviewAutomationSnapshotStage,
+  PreviewAutomationSnapshotText,
   PreviewAutomationTypeInput,
   PreviewAutomationUploadInput,
   PreviewAutomationWaitForInput,
 } from "@t3tools/contracts/previewAutomation";
+import * as AgentCursor from "@t3tools/shared/agentCursor";
 import * as Function from "effect/Function";
 import * as Schema from "effect/Schema";
 import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwright-core";
@@ -173,15 +176,39 @@ const targetLocator = (
   return page.locator(selector);
 };
 
+/** A click contains its destination. The renderer handles the glide and press together. */
+export type CursorPoint = {
+  readonly x: number;
+  readonly y: number;
+  readonly target?: import("@t3tools/contracts/desktopBrowser").AgentCursorTarget | undefined;
+};
 export type PointerReporter = (
-  point: { readonly x: number; readonly y: number },
-  phase: "move" | "click",
+  point: CursorPoint,
+  phase: "move" | "click" | "aim",
 ) => Promise<void>;
 const noPointer: PointerReporter = async () => {};
+const AIM_BOX_TIMEOUT_MS = 500;
+
+/** Shows the agent heading for a field while the keys or the choice go ahead without waiting. */
+const atCenter = (
+  box: { x: number; y: number; width: number; height: number },
+  tool: "type" | "select" | "point" | "drag",
+): CursorPoint => ({
+  x: box.x + box.width / 2,
+  y: box.y + box.height / 2,
+  target: { tool, width: box.width, height: box.height },
+});
+const aimAt = (locator: Locator | null, pointer: PointerReporter, tool: "type" | "select") => {
+  if (locator === null || pointer === noPointer) return;
+  void locator
+    .boundingBox({ timeout: AIM_BOX_TIMEOUT_MS })
+    .then((box) => box && pointer(atCenter(box, tool), "aim"), Function.constVoid);
+};
 
 // Locator.scrollIntoViewIfNeeded resolves its node once and fails when the page replaces it; the
 // input actions after it re-resolve, so the scroll does too, within the same timeout.
-const DETACHED = /^locator\.scrollIntoViewIfNeeded: Element is not attached to the DOM(?:\n|$)/;
+const DETACHED =
+  /^(?:locator\.)?scrollIntoViewIfNeeded: Element is not attached to the DOM(?:\n|$)/;
 
 const scrollIntoView = async (locator: Locator, timeout: number) => {
   const deadline = Date.now() + timeout;
@@ -201,11 +228,12 @@ const targetPoint = async (
   locator: Locator | null,
   input: { readonly x?: number | undefined; readonly y?: number | undefined },
   timeout: () => number,
+  tool: "point" | "drag" = "point",
 ) => {
   if (locator === null) return { x: input.x ?? 0, y: input.y ?? 0 };
   await scrollIntoView(locator, timeout());
   const box = await locator.boundingBox({ timeout: timeout() });
-  if (box) return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  if (box) return atCenter(box, tool);
   const viewport = page.viewportSize();
   return { x: (viewport?.width ?? 0) / 2, y: (viewport?.height ?? 0) / 2 };
 };
@@ -556,6 +584,21 @@ const withViewportBoxes = async (page: Page, tree: string) => {
     .join("\n");
 };
 
+/** Reads password and CSS-masked values across accessible frames and returns a text masker. */
+export const readMasker = async (
+  page: Page,
+  cdp: CDPSession,
+): Promise<(text: string) => string> => {
+  try {
+    const { read } = await openReaders(page, cdp);
+    const values = await read();
+    const dotted = dottedPattern(values.flatMap((entry) => entry ?? []));
+    return dotted ? (text: string) => text.replace(dotted, MASKED_VALUE) : (text: string) => text;
+  } catch {
+    return (text: string) => text;
+  }
+};
+
 /** Chromium sizes the capture, so the reported size is read from the PNG header. */
 const pngSize = (base64: string) => {
   const header = Buffer.from(base64.slice(0, 32), "base64");
@@ -796,7 +839,9 @@ const shrinkPng = (cdp: CDPSession, png: string, scale: number) => {
   );
 };
 
-type SnapshotInput = {
+type CaptureMode = "pixels" | "metadata" | "text";
+
+export type SnapshotInput = {
   readonly page: Page;
   readonly cdp: CDPSession;
   /** Headless pages render at the scale the server set; a desktop page at its display's. */
@@ -805,6 +850,7 @@ type SnapshotInput = {
   readonly consoleEntries: ReadonlyArray<PreviewAutomationConsoleEntry>;
   readonly networkEntries: ReadonlyArray<PreviewAutomationNetworkEntry>;
   readonly actionTimeline: PreviewAutomationSnapshot["actionTimeline"];
+  readonly hasPendingDialog?: (() => boolean) | undefined;
 };
 
 /** The scale a page renders at and its viewport in device-independent pixels. */
@@ -828,8 +874,10 @@ const capture = async (
   input: SnapshotInput,
   deadline: number,
   stages: SnapshotStages,
-  metadataOnly: boolean,
+  mode: CaptureMode,
+  keepRefs = false,
 ) => {
+  const metadataOnly = mode === "metadata";
   const { running } = stages;
   const track = async <A>(stage: SnapshotStage, operation: () => Promise<A>) => {
     running.set(stage, (running.get(stage) ?? 0) + 1);
@@ -851,7 +899,8 @@ const capture = async (
   if (Date.now() >= deadline) throw snapshotTimedOut();
   const scale = Math.min(1, MAX_SCREENSHOT_WIDTH / (viewport.width * renderScale));
   const state = refsFor(input.page);
-  invalidateRefs(input.page);
+  // A change read keeps the refs the agent already holds; navigation and takeover still revoke them.
+  if (!keepRefs) invalidateRefs(input.page);
   const generation = state.generation;
   const { readers, read } = await track("frames", () => openReaders(input.page, input.cdp));
   const before = await track("frames", () => read());
@@ -861,24 +910,29 @@ const capture = async (
       "page state",
       () =>
         input.page.evaluate(SNAPSHOT_SCRIPT) as Promise<
-          Pick<PreviewAutomationSnapshot, "url" | "title" | "loading" | "visibleText">
+          Pick<PreviewAutomationSnapshot, "url" | "title" | "loading" | "visibleText"> & {
+            readonly webmcpTools?: ReadonlyArray<string>;
+          }
         >,
     ),
     // A cheap real frame still sizes the screenshot; computing it from metrics drifted from the PNG.
     track("screenshot", () =>
-      metadataOnly
-        ? captureViewport(input.cdp, { format: "jpeg", quality: 10 }).then((data) => ({
-            data,
-            full: undefined,
-          }))
-        : captureViewport(input.cdp, { format: "png" }).then(async (full) =>
-            scale < 1
-              ? {
-                  data: await shrinkPng(input.cdp, full, scale),
-                  full: input.fullScreenshot ? full : undefined,
-                }
-              : { data: full, full: undefined },
-          ),
+      mode === "text"
+        ? // Text reads skip the frame: no screenshot means nothing to size.
+          Promise.resolve({ data: "", full: undefined })
+        : metadataOnly
+          ? captureViewport(input.cdp, { format: "jpeg", quality: 10 }).then((data) => ({
+              data,
+              full: undefined,
+            }))
+          : captureViewport(input.cdp, { format: "png" }).then(async (full) =>
+              scale < 1
+                ? {
+                    data: await shrinkPng(input.cdp, full, scale),
+                    full: input.fullScreenshot ? full : undefined,
+                  }
+                : { data: full, full: undefined },
+            ),
     ),
   ]);
   void pageAndScreenshot.catch(Function.constVoid);
@@ -933,9 +987,13 @@ const capture = async (
     networkEntries: [...input.networkEntries],
     actionTimeline: [...input.actionTimeline],
     // Reports the size the PNG path would have shrunk to.
-    screenshot: metadataOnly
-      ? scaledSize(jpegSize(data), scale)
-      : { mimeType: "image/png" as const, data, ...pngSize(data) },
+    ...(mode === "text"
+      ? { viewport }
+      : {
+          screenshot: metadataOnly
+            ? scaledSize(jpegSize(data), scale)
+            : { mimeType: "image/png" as const, data, ...pngSize(data) },
+        }),
     ...(full !== undefined ? { fullScreenshot: { data: full, ...pngSize(full) } } : {}),
   };
 };
@@ -943,21 +1001,27 @@ const capture = async (
 /** Snapshots begun per page; observers' snapshots aren't queued, so two can overlap. */
 const snapshotTurns = new WeakMap<Page, number>();
 
-const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
-  const deadline = Date.now() + SNAPSHOT_TIMEOUT_MS;
+const runSnapshot = async (
+  input: SnapshotInput,
+  mode: CaptureMode,
+  keepRefs = false,
+  timeoutMs = SNAPSHOT_TIMEOUT_MS,
+) => {
+  const effectiveTimeout = Math.max(1_000, Math.min(SNAPSHOT_TIMEOUT_MS, timeoutMs));
+  const deadline = Date.now() + effectiveTimeout;
   const stages: SnapshotStages = { running: new Map(), timedOut: new Set() };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expired = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(snapshotTimedOut(stages)), SNAPSHOT_TIMEOUT_MS);
+    timer = setTimeout(() => reject(snapshotTimedOut(stages)), effectiveTimeout);
   });
   const turn = (snapshotTurns.get(input.page) ?? 0) + 1;
   snapshotTurns.set(input.page, turn);
   // Retry only before the deadline and the next snapshot, whose refs a later retry would revoke.
-  const captured = capture(input, deadline, stages, metadataOnly).catch((cause: unknown) =>
+  const captured = capture(input, deadline, stages, mode, keepRefs).catch((cause: unknown) =>
     Date.now() < deadline &&
     snapshotTurns.get(input.page) === turn &&
     !(cause instanceof Error && cause.message === VALUE_TOO_LONG)
-      ? capture(input, deadline, stages, metadataOnly)
+      ? capture(input, deadline, stages, mode, keepRefs)
       : Promise.reject(cause),
   );
   try {
@@ -969,11 +1033,19 @@ const runSnapshot = async (input: SnapshotInput, metadataOnly: boolean) => {
   }
 };
 
-export const snapshot = (input: SnapshotInput) =>
-  runSnapshot(input, false) as Promise<PreviewAutomationSnapshot>;
+export const snapshot = async (input: SnapshotInput): Promise<PreviewAutomationSnapshot> => {
+  const result = (await runSnapshot(input, "pixels")) as PreviewAutomationSnapshot;
+  recordReported(input, String(result.accessibilityTree), refsFor(input.page).generation);
+  return result;
+};
 
-export const snapshotMetadata = (input: SnapshotInput) =>
-  runSnapshot(input, true) as Promise<PreviewAutomationSnapshotMetadata>;
+export const snapshotMetadata = async (
+  input: SnapshotInput,
+): Promise<PreviewAutomationSnapshotMetadata> => {
+  const result = (await runSnapshot(input, "metadata")) as PreviewAutomationSnapshotMetadata;
+  recordReported(input, String(result.accessibilityTree), refsFor(input.page).generation);
+  return result;
+};
 
 /** Ends the wait when a dialog opens; `work` itself stays blocked until the dialog is answered. */
 export const orDialog = async <A, B>(
@@ -1050,7 +1122,7 @@ const clickTarget = async (
       ? page.mouse.click(point.x, point.y, options)
       : locator.click({ ...options, timeout: timeout() });
   await orDialog(page, clicked, Function.constVoid);
-  return point;
+  return { x: point.x, y: point.y };
 };
 
 type FocusCandidate = EventTarget & {
@@ -1326,12 +1398,17 @@ const guardTyping = (target: FocusCandidate | null, timeout: number) => {
   };
 };
 
-export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
+export const type = async (
+  page: Page,
+  input: PreviewAutomationTypeInput,
+  pointer: PointerReporter = noPointer,
+) => {
   // One deadline across steps keeps the reply inside the broker's grace; Playwright reads 0 as none.
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const deadline = Date.now() + timeoutMs;
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
+  aimAt(locator, pointer, "type");
   const timeout = remaining();
   await using field =
     locator === null
@@ -1461,10 +1538,12 @@ export const hover = async (
 export const select = async (
   page: Page,
   input: PreviewAutomationSelectInput,
+  pointer: PointerReporter = noPointer,
 ): Promise<PreviewAutomationSelectResult> => {
   const deadline = Date.now() + (input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input)!;
+  aimAt(locator, pointer, "select");
   const options = await locator.evaluate(
     (element) =>
       element.tagName === "SELECT"
@@ -1512,7 +1591,7 @@ export const drag = async (
   const remaining = () => Math.max(1, deadline - Date.now());
   const source = targetLocator(page, { locator: input.source })!;
   const target = targetLocator(page, { locator: input.target })!;
-  await pointer(await targetPoint(page, source, {}, remaining), "move");
+  await pointer(await targetPoint(page, source, {}, remaining, "drag"), "move");
   // Observe drag rejection immediately; an unhandled rejection during cursor movement exits the server.
   // Chromium delivers a single move before dragstart; steps give the page mousemoves during the drag.
   const dragFailure = source.dragTo(target, { timeout: remaining(), steps: 5 }).then(
@@ -1520,7 +1599,7 @@ export const drag = async (
     (error: unknown) => ({ error }),
   );
   const end = await target.boundingBox({ timeout: remaining() }).catch(() => null);
-  if (end) await pointer({ x: end.x + end.width / 2, y: end.y + end.height / 2 }, "move");
+  if (end) await pointer(atCenter(end, "drag"), "move");
   const failure = await dragFailure;
   if (failure) throw failure.error;
 };
@@ -1757,16 +1836,603 @@ export const parseNetError = (errorText: string) => {
   return { description, code: NET_ERROR_CODES[description] ?? -2 };
 };
 
-/** How long a recorded agent cursor eases toward its target; actions wait for it before dispatching. */
-export const RECORDING_CURSOR_GLIDE_MS = 300;
+export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => `(() => {
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+  const chunks = [];
+  let recorder = null;
+  let started = null;
+  let stopped = null;
+  let sizeBytes = 0;
+  let tooLarge = false;
+  let frame = null;
+  let cursor = null;
+  let press = null;
+  const icons=Object.fromEntries(Object.entries(${JSON.stringify(AgentCursor.AGENT_CURSOR_ICONS)}).map(([k,v])=>[k,{...v,path:new Path2D(v.path),fold:new Path2D(v.fold)}]));
+  let ink=${JSON.stringify(AgentCursor.AGENT_CURSOR_FILL)};
+  let target=null;
+  let actionAt=0;
+  let ringTimer = null;
+  let idleTimer = null;
+  let scale = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+  // The live cursor eases with CSS cubic-beziers; the same curves, solved by bisection.
+  const bezier = ([x1, y1, x2, y2]) => (t) => {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    const at = (a, b, u) => 3 * (1 - u) * (1 - u) * u * a + 3 * (1 - u) * u * u * b + u * u * u;
+    let lo = 0;
+    let hi = 1;
+    let u = t;
+    for (let i = 0; i < 24; i += 1) {
+      u = (lo + hi) / 2;
+      if (at(x1, x2, u) < t) lo = u;
+      else hi = u;
+    }
+    return at(y1, y2, u);
+  };
+  const easeX = bezier(${JSON.stringify(AgentCursor.AGENT_CURSOR_EASE_X)});
+  const easeY = bezier(${JSON.stringify(AgentCursor.AGENT_CURSOR_EASE_Y)});
+  const TILT_IN = ${AgentCursor.AGENT_CURSOR_TILT_IN_SHARE};
+  const cursorAt = (now) => {
+    const t = cursor.ms > 0 ? Math.min(1, Math.max(0, (now - cursor.at) / cursor.ms)) : 1;
+    // Lean toward the heading early in the glide, then settle upright on arrival.
+    const lean = t < TILT_IN ? 1 - (1 - t / TILT_IN) ** 3 : 1 - ((t - TILT_IN) / (1 - TILT_IN)) ** 2 * (3 - 2 * ((t - TILT_IN) / (1 - TILT_IN)));
+    const tilt = t < TILT_IN ? cursor.fromTilt + (cursor.tilt - cursor.fromTilt) * lean : cursor.tilt * lean;
+    return {
+      x: cursor.fromX + (cursor.x - cursor.fromX) * easeX(t),
+      y: cursor.fromY + (cursor.y - cursor.fromY) * easeY(t),
+      tilt,
+    };
+  };
+  const pressAt = (now) => {
+    if (!press) return { scale: 1, ring: null };
+    const age = now - press.at;
+    const down = ${AgentCursor.AGENT_CURSOR_PRESS_DOWN_MS};
+    const up = ${AgentCursor.AGENT_CURSOR_PRESS_UP_MS};
+    const low = ${AgentCursor.AGENT_CURSOR_PRESS_SCALE};
+    const pressScale = age < 0 ? 1 : age < down ? 1 - (1 - low) * (age / down) : age < down + up ? low + (1 - low) * (1 - (1 - (age - down) / up) ** 3) : 1;
+    const ringAge = age / ${AgentCursor.AGENT_CURSOR_RING_MS};
+    return { scale: pressScale, ring: ringAge >= 0 && ringAge < 1 ? 1 - (1 - ringAge) ** 3 : null };
+  };
+  const paint = () => {
+    if (!frame) return;
+    const now = performance.now();
+    const fit = Math.min(canvas.width / frame.width, canvas.height / frame.height);
+    const width = frame.width * fit;
+    const height = frame.height * fit;
+    offsetX = (canvas.width - width) / 2;
+    offsetY = (canvas.height - height) / 2;
+    if (width < canvas.width || height < canvas.height) {
+      context.fillStyle = "#000";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    context.drawImage(frame, offsetX, offsetY, width, height);
+    scale = (width / frame.width) * frame.cssScale;
+    if (cursor) {
+      // The agent cursor drawn as in the live panel, never the human arrow.
+      const point = cursorAt(now);
+      const pressed = pressAt(now);
+      const tipX = offsetX + point.x * scale;
+      const tipY = offsetY + point.y * scale;
+      const age=now-actionAt,arrival=cursor.ms*${AgentCursor.AGENT_CURSOR_REVEAL_SHARE};
+      const icon=target && age>=arrival && age<${AgentCursor.AGENT_CURSOR_IDLE_MS} ? icons[target.tool] : icons.arrow;
+      if(target && age>=arrival && age<arrival+720 && target.width<=720 && target.height<=220){
+        context.strokeStyle=ink;context.globalAlpha=0.85*(1-(age-arrival)/720);
+        context.lineWidth=1.5*scale;
+        context.beginPath();
+        context.roundRect(offsetX+(cursor.x-target.width/2)*scale,offsetY+(cursor.y-target.height/2)*scale,target.width*scale,target.height*scale,9*scale);
+        context.stroke();context.globalAlpha=1;
+      }
+      const haloX = tipX;
+      const haloY = tipY;
+      const haloRadius = ${AgentCursor.AGENT_CURSOR_HALO_PX / 2} * scale;
+      const halo = context.createRadialGradient(haloX, haloY, 0, haloX, haloY, haloRadius);
+      for (const [at, alpha] of ${JSON.stringify(AgentCursor.AGENT_CURSOR_HALO_STOPS)}) halo.addColorStop(at, "color-mix(in srgb,"+ink+" "+alpha*100+"%,transparent)");
+      context.fillStyle = halo;
+      context.fillRect(haloX - haloRadius, haloY - haloRadius, haloRadius * 2, haloRadius * 2);
+      if (pressed.ring !== null) {
+        context.beginPath();
+        context.arc(tipX, tipY, ${AgentCursor.AGENT_CURSOR_RING_PX / 2} * (0.35 + 0.65 * pressed.ring) * scale, 0, Math.PI * 2);
+        context.strokeStyle = "color-mix(in srgb,"+ink+" "+(72*(1-pressed.ring))+"%,transparent)";
+        context.lineWidth = 2 * scale;
+        context.stroke();
+      }
+      const s = ${AgentCursor.AGENT_CURSOR_SIZE_PX} / 24 * scale * pressed.scale;
+      context.save();
+      context.translate(tipX, tipY);
+      context.rotate(point.tilt * Math.PI / 180);
+      context.scale(s, s);
+      context.translate(-icon.tipX,-icon.tipY);
+      context.lineWidth = 1.9;
+      context.lineJoin = "round";
+      context.strokeStyle = ${JSON.stringify(AgentCursor.AGENT_CURSOR_STROKE)};
+      context.shadowColor = "rgba(0,0,0,0.28)";
+      context.shadowBlur = 1.5 * scale;
+      context.shadowOffsetY = scale;
+      context.stroke(icon.path);
+      context.shadowColor = "transparent";
+      context.fillStyle=ink;
+      context.fill(icon.path);
+      context.fillStyle="color-mix(in srgb,"+ink+" 55%,white)";
+      context.fill(icon.fold);
+      context.restore();
+      if(age>=${AgentCursor.AGENT_CURSOR_IDLE_MS}){
+        context.fillStyle=ink;
+        context.beginPath();
+        context.roundRect(tipX+10*scale,tipY-31*scale,38*scale,21*scale,11*scale);
+        context.fill();
+        context.fillStyle="white";
+        for(let i=0;i<3;i++){
+          context.beginPath();
+          context.arc(tipX+(20+9*i)*scale,tipY-20.5*scale,2*scale,0,Math.PI*2);
+          context.fill();
+        }
+      }
+    }
+  };
+  window.__t3Recorder = {
+    async frame(base64, cssWidth) {
+      if (tooLarge) return false;
+      // A per-character atob copy costs ~30 ms on a 3200x1800 frame and throttles recordings.
+      const bytes = Uint8Array.fromBase64(base64);
+      const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
+      if (tooLarge) { bitmap.close(); return false; }
+      if (!recorder) {
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        const mimeType = ["video/mp4;codecs=avc1.640033", "video/webm;codecs=vp9", "video/webm"].find((type) => MediaRecorder.isTypeSupported(type));
+        const bitsPerSecond = Math.min(50e6, Math.max(2.5e6, bitmap.width * bitmap.height * ${frameRate} * 0.05));
+        recorder = new MediaRecorder(canvas.captureStream(${frameRate}), { mimeType, videoBitsPerSecond: bitsPerSecond });
+        started = new Promise((resolve, reject) => {
+          recorder.onstart = resolve;
+          recorder.onerror = (event) => reject(event.error);
+        });
+        stopped = new Promise((resolve) => { recorder.onstop = resolve; });
+        recorder.ondataavailable = (event) => {
+          if (tooLarge || event.data.size === 0) return;
+          if (sizeBytes + event.data.size > ${PROVIDER_SEND_TURN_MAX_FILE_BYTES}) {
+            // Keep the chunks under the attachment limit; a prefix of the stream still plays.
+            tooLarge = true;
+            clearInterval(ringTimer);
+            clearInterval(idleTimer);
+            frame?.close();
+            frame = null;
+            if (recorder.state !== "inactive") recorder.stop();
+            for (const track of recorder.stream.getTracks()) track.stop();
+            return;
+          }
+          sizeBytes += event.data.size;
+          chunks.push(event.data);
+        };
+        recorder.start(1000);
+        // captureStream only emits on a paint; repainting an idle frame lets the encoder sharpen it.
+        idleTimer = setInterval(paint, 1000 / ${frameRate});
+      }
+      // Frame px per page CSS px, before fitting into the canvas.
+      bitmap.cssScale = bitmap.width / cssWidth;
+      frame?.close();
+      frame = bitmap;
+      paint();
+      await started;
+      return true;
+    },
+    cursor(x, y, click, ms, tilt, nextTarget, color) {
+      target=nextTarget;
+      ink=color || ${JSON.stringify(AgentCursor.AGENT_CURSOR_FILL)};
+      actionAt=performance.now();
+      if (tooLarge) return;
+      const now = performance.now();
+      // The idle repaint animates the glide; a retarget eases on from wherever the cursor is.
+      const from = cursor ? cursorAt(now) : { x, y, tilt: 0 };
+      if (!cursor || cursor.x !== x || cursor.y !== y) cursor = { fromX: from.x, fromY: from.y, fromTilt: from.tilt, x, y, tilt, ms, at: now };
+      if (!click && press && press.at > now) {
+        clearInterval(ringTimer);
+        press = null;
+      }
+      if (click) {
+        press = { at: Math.max(now, cursor.at + cursor.ms * ${AgentCursor.AGENT_CURSOR_PRESS_AT_SHARE}) };
+        clearInterval(ringTimer);
+        ringTimer = setInterval(() => {
+          paint();
+          if (performance.now() - press.at > ${AgentCursor.AGENT_CURSOR_RING_MS}) { clearInterval(ringTimer); paint(); }
+        }, 33);
+      }
+      paint();
+    },
+    async stop() {
+      if (!recorder) return { mimeType: null, count: 0, bytes: 0 };
+      if (recorder.state !== "inactive") {
+        // Consume the cached frame, then wait for the final paint to reach the
+        // capture stream. Animation ticks alone can stop before it is delivered.
+        const video = document.createElement("video");
+        video.muted = true;
+        video.srcObject = recorder.stream;
+        const nextFrame = () => Promise.race([
+          new Promise(resolve => video.requestVideoFrameCallback(resolve)),
+          stopped,
+        ]);
+        const initial = nextFrame();
+        void video.play().catch(() => {});
+        await initial;
+        if (recorder.state !== "inactive") {
+          const delivered = nextFrame();
+          recorder.stream.getVideoTracks()[0].requestFrame();
+          paint();
+          await delivered;
+        }
+        video.pause();
+        video.srcObject = null;
+        if (recorder.state !== "inactive") recorder.stop();
+      }
+      clearInterval(idleTimer);
+      await stopped;
+      return { mimeType: recorder.mimeType, count: chunks.length, bytes: sizeBytes };
+    },
+    async chunk(index) {
+      const bytes = new Uint8Array(await chunks[index].arrayBuffer());
+      if (typeof bytes.toBase64 === "function") return bytes.toBase64();
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      return btoa(binary);
+    },
+    download() {
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType }));
+      link.download = "recording";
+      link.click();
+    },
+  };
+})()`;
 
-const recordingTemplate = rawAsset("preview/recordingEncoder.raw.js");
+const MAX_LCS_CELLS = 250_000;
 
-export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) =>
-  recordingTemplate.replace("__options__", () =>
-    JSON.stringify({
-      frameRate,
-      glideMs: RECORDING_CURSOR_GLIDE_MS,
-      maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-    }),
-  );
+let diagnosticSeqCounter = 0;
+const diagnosticOrder = new WeakMap<object, number>();
+
+const seqOf = (entry: unknown): number => {
+  if (typeof entry !== "object" || entry === null) return 0;
+  const explicit = (entry as { readonly seq?: unknown }).seq;
+  if (typeof explicit === "number") return explicit;
+  let seq = diagnosticOrder.get(entry);
+  if (seq === undefined) {
+    seq = ++diagnosticSeqCounter;
+    diagnosticOrder.set(entry, seq);
+  }
+  return seq;
+};
+
+const lastSeq = (entries: ReadonlyArray<unknown>) =>
+  entries.reduce<number>((max, entry) => Math.max(max, seqOf(entry)), 0);
+
+const entriesAfter = <A>(entries: ReadonlyArray<A>, seq: number): Array<A> =>
+  entries.filter((entry) => seqOf(entry) > seq);
+
+/** The tree and diagnostic cursors each page last reported to the agent. */
+const reported = new WeakMap<
+  Page,
+  {
+    readonly tree: string;
+    readonly generation: string;
+    readonly console: number;
+    readonly network: number;
+    readonly timeline: number;
+  }
+>();
+
+const recordReported = (input: SnapshotInput, tree: string, generation: string) => {
+  reported.set(input.page, {
+    tree,
+    generation,
+    console: lastSeq(input.consoleEntries),
+    network: lastSeq(input.networkEntries),
+    timeline: lastSeq(input.actionTimeline),
+  });
+};
+
+type TextCaptureResult = {
+  readonly url: string;
+  readonly title: string;
+  readonly loading: boolean;
+  readonly viewport: { readonly width: number; readonly height: number };
+  readonly accessibilityTree: string;
+  readonly generation: string;
+  readonly webmcpTools?: ReadonlyArray<string>;
+};
+
+const textRead = async (
+  input: SnapshotInput,
+  keepRefs: boolean,
+  timeoutMs?: number,
+): Promise<TextCaptureResult> => {
+  const read = (await runSnapshot(
+    input,
+    "text",
+    keepRefs,
+    timeoutMs,
+  )) as unknown as TextCaptureResult;
+  return { ...read, generation: refsFor(input.page).generation };
+};
+
+/**
+ * Text-only snapshot: no frame capture, no duplicate visibleText (the tree carries the same
+ * text), and only diagnostics new since the last read. Same redaction and ref rules.
+ */
+export const snapshotText = async (
+  input: SnapshotInput,
+  timeoutMs?: number,
+): Promise<PreviewAutomationSnapshotText> => {
+  const read = await textRead(input, false, timeoutMs);
+  const cursor = reported.get(input.page);
+  const consoleEntries = entriesAfter(input.consoleEntries, cursor?.console ?? 0);
+  const networkEntries = entriesAfter(input.networkEntries, cursor?.network ?? 0);
+  recordReported(input, read.accessibilityTree, read.generation);
+  return {
+    url: read.url,
+    title: read.title,
+    loading: read.loading,
+    viewport: read.viewport,
+    accessibilityTree: read.accessibilityTree,
+    consoleEntries,
+    networkEntries,
+    ...(read.webmcpTools && read.webmcpTools.length > 0
+      ? { webmcpTools: [...read.webmcpTools] }
+      : {}),
+  };
+};
+
+/** Layout boxes move with every scroll or reflow; compare elements without them. */
+const withoutBox = (line: string) => line.replace(/ \[box=[^\]]*\]/g, "");
+const indentOf = (line: string) => line.length - line.trimStart().length;
+
+/**
+ * Line diff (LCS) over box-free lines; returns added lines with their nearest parent for context.
+ * Returns undefined when the changed window exceeds the LCS budget (caller falls back to full tree).
+ */
+export const treeChanges = (before: string, next: string): string | undefined => {
+  const a = before.split("\n");
+  const b = next.split("\n");
+  const ka = a.map(withoutBox);
+  const kb = b.map(withoutBox);
+  let start = 0;
+  while (start < a.length && start < b.length && ka[start] === kb[start]) start += 1;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && ka[endA - 1] === kb[endB - 1]) {
+    endA -= 1;
+    endB -= 1;
+  }
+  const n = endA - start;
+  const m = endB - start;
+  if (n === 0 && m === 0) return "";
+  if (n * m > MAX_LCS_CELLS) return undefined;
+  const lcs = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = n - 1; i >= 0; i -= 1)
+    for (let j = m - 1; j >= 0; j -= 1)
+      lcs[i]![j] =
+        ka[start + i] === kb[start + j]
+          ? lcs[i + 1]![j + 1]! + 1
+          : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!);
+  const out: string[] = [];
+  let removed = 0;
+  let removedFirst: string | undefined;
+  const flushRemoved = () => {
+    if (removed === 0) return;
+    out.push(
+      `- ${removedFirst!.trim()}${removed > 1 ? ` (+${removed - 1} more lines removed)` : ""}`,
+    );
+    removed = 0;
+    removedFirst = undefined;
+  };
+  const shownParents = new Set<number>();
+  const parentOf = (index: number) => {
+    const indent = indentOf(b[index]!);
+    for (let k = index - 1; k >= 0; k -= 1) if (indentOf(b[k]!) < indent) return k;
+    return -1;
+  };
+  let i = 0;
+  let j = 0;
+  while (i < n || j < m) {
+    if (i < n && j < m && ka[start + i] === kb[start + j]) {
+      flushRemoved();
+      i += 1;
+      j += 1;
+    } else if (j < m && (i === n || lcs[i]![j + 1]! >= lcs[i + 1]![j]!)) {
+      flushRemoved();
+      const index = start + j;
+      const parent = parentOf(index);
+      if (
+        parent >= 0 &&
+        !shownParents.has(parent) &&
+        !(parent >= start && parent < endB && out.at(-1)?.startsWith("+"))
+      ) {
+        shownParents.add(parent);
+        out.push(`  ${b[parent]}`);
+      }
+      out.push(`+ ${b[index]}`);
+      j += 1;
+    } else {
+      if (removed === 0) removedFirst = a[start + i];
+      removed += 1;
+      i += 1;
+    }
+  }
+  flushRemoved();
+  return out.join("\n");
+};
+
+const compileFilter = (filter: string): ((line: string) => boolean) => {
+  const regexMatch = /^\/(.+)\/([gimsuy]*)$/.exec(filter);
+  if (regexMatch) {
+    try {
+      const pattern = new RegExp(regexMatch[1]!, regexMatch[2]!.replaceAll("g", ""));
+      return (line) => pattern.test(line);
+    } catch {
+      // Invalid regex syntax falls back to case-insensitive literal substring matching.
+    }
+  }
+  const needle = filter.toLowerCase();
+  return (line) => line.toLowerCase().includes(needle);
+};
+
+/**
+ * Filters an accessibility tree by case-insensitive substring or `/regex/`, keeping each
+ * matching line along with its nearest ancestor lines so refs and structure stay clear.
+ */
+export const filterTree = (tree: string, filter: string): string => {
+  const lines = tree.split("\n");
+  const matches = compileFilter(filter);
+  const included = new Set<number>();
+  for (let index = 0; index < lines.length; index += 1) {
+    if (!matches(lines[index]!)) continue;
+    included.add(index);
+    let currentIndent = indentOf(lines[index]!);
+    for (let k = index - 1; k >= 0 && currentIndent > 0; k -= 1) {
+      const candidateIndent = indentOf(lines[k]!);
+      if (candidateIndent < currentIndent) {
+        included.add(k);
+        currentIndent = candidateIndent;
+      }
+    }
+  }
+  if (included.size === 0) return `(no lines matched filter ${JSON.stringify(filter)})`;
+  return [...included]
+    .toSorted((a, b) => a - b)
+    .map((index) => lines[index]!)
+    .join("\n");
+};
+
+export interface ReadChangesResult {
+  readonly url: string;
+  readonly title: string;
+  readonly loading: boolean;
+  readonly dialogPending?: boolean;
+  readonly changes?: string;
+  readonly accessibilityTree?: string;
+  readonly reason?: PreviewAutomationChangeReason;
+  readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
+  readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
+  readonly webmcpTools?: Array<string>;
+}
+
+export interface ReadChangesOptions {
+  readonly mode?: "diff" | "full" | undefined;
+  readonly filter?: string | undefined;
+  readonly keepRefs?: boolean | undefined;
+  readonly timeoutMs?: number | undefined;
+}
+
+/**
+ * Reads the page as text without capturing a screenshot, returning either the diff against the
+ * last reported tree, a filtered excerpt, or the full tree on first read / ref revocation.
+ */
+export const readChanges = async (
+  input: SnapshotInput,
+  options: ReadChangesOptions = {},
+): Promise<ReadChangesResult> => {
+  const previous = reported.get(input.page);
+  const newConsole = () => entriesAfter(input.consoleEntries, previous?.console ?? 0);
+  const newNetwork = () => entriesAfter(input.networkEntries, previous?.network ?? 0);
+  if (input.hasPendingDialog?.()) {
+    return {
+      url: withoutDataPayload(input.page.url()),
+      title: "",
+      loading: false,
+      dialogPending: true,
+      changes: "(dialog pending; call preview_status and preview_dialog)",
+      consoleEntries: newConsole(),
+      networkEntries: newNetwork(),
+    };
+  }
+  if (input.page.isClosed()) {
+    return {
+      url: "",
+      title: "",
+      loading: false,
+      changes: "(tab closed)",
+      consoleEntries: newConsole(),
+      networkEntries: newNetwork(),
+    };
+  }
+  const keepRefs = options.keepRefs ?? options.mode !== "full";
+  const read = await textRead(input, keepRefs, options.timeoutMs);
+  const consoleEntries = newConsole();
+  const networkEntries = newNetwork();
+  recordReported(input, read.accessibilityTree, read.generation);
+
+  const webmcp =
+    read.webmcpTools && read.webmcpTools.length > 0 ? { webmcpTools: [...read.webmcpTools] } : {};
+
+  if (options.filter) {
+    return {
+      url: read.url,
+      title: read.title,
+      loading: read.loading,
+      changes: filterTree(read.accessibilityTree, options.filter),
+      reason: "filtered",
+      consoleEntries,
+      networkEntries,
+      ...webmcp,
+    };
+  }
+
+  if (options.mode === "full") {
+    return {
+      url: read.url,
+      title: read.title,
+      loading: read.loading,
+      accessibilityTree: read.accessibilityTree,
+      reason: "full",
+      consoleEntries,
+      networkEntries,
+      ...webmcp,
+    };
+  }
+
+  const freshReason: PreviewAutomationChangeReason | undefined =
+    previous === undefined
+      ? "firstRead"
+      : previous.generation !== read.generation
+        ? "refsRevoked"
+        : undefined;
+  const changes = freshReason ? undefined : treeChanges(previous!.tree, read.accessibilityTree);
+  const full =
+    freshReason !== undefined ||
+    changes === undefined ||
+    changes.length >= read.accessibilityTree.length;
+
+  return {
+    url: read.url,
+    title: read.title,
+    loading: read.loading,
+    ...(full
+      ? {
+          accessibilityTree: read.accessibilityTree,
+          reason: freshReason ?? "largeChange",
+        }
+      : { changes: changes || "(no visible change)" }),
+    consoleEntries,
+    networkEntries,
+    ...webmcp,
+  };
+};
+
+/**
+ * Runs an action, then returns what changed on the page in the same reply. Unchanged refs stay
+ * valid. After navigation or a takeover, refs are revoked as before and the full tree returns.
+ */
+export const actAndReadChanges = async <A>(
+  input: SnapshotInput,
+  action: () => Promise<A>,
+  options: ReadChangesOptions = {},
+): Promise<{ readonly actionResult: A; readonly readback: ReadChangesResult }> => {
+  const actionResult = await action();
+  const readback = await readChanges(input, { ...options, keepRefs: true });
+  return { actionResult, readback };
+};
+
+/** Returns the accessibility tree the agent last received for this page. */
+export const reportedTree = (page: Page) => reported.get(page)?.tree;

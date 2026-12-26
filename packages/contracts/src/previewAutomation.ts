@@ -51,6 +51,9 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "hover",
   "select",
   "drag",
+  "batch",
+  "webmcpList",
+  "webmcpCall",
 ] as const;
 export const PreviewAutomationOperation = Schema.Literals(PREVIEW_AUTOMATION_SERVER_OPERATIONS);
 export type PreviewAutomationOperation = typeof PreviewAutomationOperation.Type;
@@ -476,6 +479,12 @@ export const PreviewAutomationActInput = Schema.Struct({
   modifiers: PreviewAutomationPressInput.fields.modifiers,
   deltaX: Schema.optional(Schema.Finite),
   deltaY: Schema.optional(Schema.Finite),
+  returnChanges: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Include a diff of visible page changes and new diagnostics in the reply. Default true.",
+    }),
+  ),
   timeoutMs: Schema.optional(Schema.Int),
 });
 export type PreviewAutomationActInput = typeof PreviewAutomationActInput.Type;
@@ -560,6 +569,8 @@ export const PreviewAutomationSnapshot = Schema.Struct({
   fullScreenshot: Schema.optional(
     Schema.Struct({ data: Schema.String, width: Schema.Int, height: Schema.Int }),
   ),
+  /** Tool names exposed by the page via WebMCP (omitted when none are registered). */
+  webmcpTools: Schema.optional(Schema.Array(Schema.String)),
 });
 export type PreviewAutomationSnapshot = typeof PreviewAutomationSnapshot.Type;
 
@@ -575,6 +586,216 @@ export const PreviewAutomationSnapshotMetadata = Schema.Struct({
   screenshot: Schema.Struct({ width: Schema.Int, height: Schema.Int }),
 });
 export type PreviewAutomationSnapshotMetadata = typeof PreviewAutomationSnapshotMetadata.Type;
+
+export const PreviewAutomationSnapshotText = Schema.Struct({
+  url: Schema.String,
+  title: Schema.String,
+  loading: Schema.Boolean,
+  loadError: Schema.optional(PreviewAutomationLoadError),
+  viewport: PreviewRenderedViewportSize,
+  accessibilityTree: Schema.Unknown,
+  consoleEntries: Schema.Array(PreviewAutomationConsoleEntry),
+  networkEntries: Schema.Array(PreviewAutomationNetworkEntry),
+  webmcpTools: Schema.optional(Schema.Array(Schema.String)),
+});
+export type PreviewAutomationSnapshotText = typeof PreviewAutomationSnapshotText.Type;
+
+export const PreviewAutomationChangeReason = Schema.Literals([
+  "firstRead",
+  "refsRevoked",
+  "largeChange",
+  "full",
+  "filtered",
+]);
+export type PreviewAutomationChangeReason = typeof PreviewAutomationChangeReason.Type;
+
+export const PreviewAutomationActResult = Schema.Struct({
+  url: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  loading: Schema.optional(Schema.Boolean),
+  dialogPending: Schema.optional(Schema.Boolean),
+  changes: Schema.optional(Schema.String),
+  accessibilityTree: Schema.optional(Schema.Unknown),
+  reason: Schema.optional(PreviewAutomationChangeReason),
+  consoleEntries: Schema.optional(Schema.Array(PreviewAutomationConsoleEntry)),
+  networkEntries: Schema.optional(Schema.Array(PreviewAutomationNetworkEntry)),
+  selected: Schema.optional(Schema.Array(Schema.String)),
+  webmcpTools: Schema.optional(Schema.Array(Schema.String)),
+});
+export type PreviewAutomationActResult = typeof PreviewAutomationActResult.Type;
+
+const PREVIEW_AUTOMATION_BATCH_MAX_STEPS = 20;
+
+export const PreviewAutomationBatchStepAction = Schema.Literals([
+  "click",
+  "type",
+  "hover",
+  "select",
+  "drag",
+  "upload",
+  "press",
+  "scroll",
+  "waitFor",
+  "navigate",
+  "snapshot",
+  "webmcp",
+]);
+export type PreviewAutomationBatchStepAction = typeof PreviewAutomationBatchStepAction.Type;
+
+export const PreviewAutomationBatchStepInput = Schema.Struct({
+  action: PreviewAutomationBatchStepAction,
+  locator: Schema.optional(Locator),
+  selector: Schema.optional(LegacySelector),
+  x: Schema.optional(Schema.Finite),
+  y: Schema.optional(Schema.Finite),
+  button: Schema.optional(Schema.Literals(["left", "right", "middle"])),
+  clickCount: Schema.optional(Schema.Int),
+  text: Schema.optional(Schema.String),
+  clear: Schema.optional(Schema.Boolean),
+  values: Schema.optional(Schema.Array(Schema.String)),
+  source: Schema.optional(Locator),
+  target: Schema.optional(Locator),
+  paths: Schema.optional(Schema.Array(Schema.String)),
+  key: Schema.optional(Schema.String),
+  modifiers: PreviewAutomationPressInput.fields.modifiers,
+  deltaX: Schema.optional(Schema.Finite),
+  deltaY: Schema.optional(Schema.Finite),
+  url: Schema.optional(BoundedUrl),
+  urlIncludes: Schema.optional(TrimmedNonEmptyString),
+  readiness: Schema.optional(Schema.Literals(["load", "domContentLoaded", "none"])),
+  mode: Schema.optional(Schema.Literals(["diff", "full"])),
+  filter: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  tool: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
+  arguments: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  timeoutMs: Schema.optional(Schema.Int),
+});
+export type PreviewAutomationBatchStepInput = typeof PreviewAutomationBatchStepInput.Type;
+
+export const PreviewAutomationBatchInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  steps: Schema.Array(PreviewAutomationBatchStepInput)
+    .check(Schema.isMinLength(1))
+    .check(Schema.isMaxLength(PREVIEW_AUTOMATION_BATCH_MAX_STEPS))
+    .annotate({
+      description: `Ordered browser steps to execute locally in one round-trip (1 to ${PREVIEW_AUTOMATION_BATCH_MAX_STEPS}).`,
+    }),
+  stopOnError: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Stop executing remaining steps after the first failure. Default true.",
+    }),
+  ),
+  readAfter: Schema.optional(
+    Schema.Literals(["diff", "full", "none"]).annotate({
+      description:
+        "Final page readback after the batch finishes: 'diff' (default), 'full', or 'none'.",
+    }),
+  ),
+  filter: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+      description:
+        "Optional substring or /regex/ filter for the final readback; returns matching lines with parent context.",
+    }),
+  ),
+  timeoutMs: Schema.optional(
+    Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThanOrEqualTo(60_000)),
+  ).annotate({ description: "Total timeout across all steps in milliseconds. Default 30000." }),
+});
+export type PreviewAutomationBatchInput = typeof PreviewAutomationBatchInput.Type;
+
+export const PreviewAutomationBatchStepResult = Schema.Struct({
+  index: Schema.Int,
+  action: PreviewAutomationBatchStepAction,
+  status: Schema.Literals(["succeeded", "failed", "skipped"]),
+  durationMs: Schema.Int,
+  selected: Schema.optional(Schema.Array(Schema.String)),
+  snapshot: Schema.optional(Schema.String),
+  reason: Schema.optional(PreviewAutomationChangeReason),
+  value: Schema.optional(Schema.Unknown),
+  error: Schema.optional(
+    Schema.Struct({
+      tag: Schema.String,
+      message: Schema.String,
+    }),
+  ),
+});
+export type PreviewAutomationBatchStepResult = typeof PreviewAutomationBatchStepResult.Type;
+
+export const PreviewAutomationBatchResult = Schema.Struct({
+  ok: Schema.Boolean,
+  completedSteps: Schema.Int,
+  totalSteps: Schema.Int,
+  failedStepIndex: Schema.optional(Schema.Int),
+  url: Schema.String,
+  title: Schema.String,
+  loading: Schema.Boolean,
+  dialogPending: Schema.optional(Schema.Boolean),
+  steps: Schema.Array(PreviewAutomationBatchStepResult),
+  changes: Schema.optional(Schema.String),
+  accessibilityTree: Schema.optional(Schema.Unknown),
+  reason: Schema.optional(PreviewAutomationChangeReason),
+  consoleEntries: Schema.Array(PreviewAutomationConsoleEntry),
+  networkEntries: Schema.Array(PreviewAutomationNetworkEntry),
+  webmcpTools: Schema.optional(Schema.Array(Schema.String)),
+  omitted: Schema.optional(Schema.Array(Schema.String)),
+});
+export type PreviewAutomationBatchResult = typeof PreviewAutomationBatchResult.Type;
+
+export const PreviewAutomationWebMcpTool = Schema.Struct({
+  name: Schema.String,
+  description: Schema.String,
+  kind: Schema.Literals(["imperative", "declarative"]),
+  inputSchema: Schema.Unknown,
+  outputSchema: Schema.optional(Schema.Unknown),
+  readOnly: Schema.optional(Schema.Boolean),
+});
+export type PreviewAutomationWebMcpTool = typeof PreviewAutomationWebMcpTool.Type;
+
+export const PreviewAutomationWebMcpListInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+});
+export type PreviewAutomationWebMcpListInput = typeof PreviewAutomationWebMcpListInput.Type;
+
+export const PreviewAutomationWebMcpListResult = Schema.Struct({
+  available: Schema.Boolean,
+  source: Schema.Literals(["native", "bridge", "declarative", "none"]),
+  url: Schema.String,
+  title: Schema.String,
+  tools: Schema.Array(PreviewAutomationWebMcpTool),
+});
+export type PreviewAutomationWebMcpListResult = typeof PreviewAutomationWebMcpListResult.Type;
+
+export const PreviewAutomationWebMcpCallInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
+    description: "Name of the WebMCP tool returned by preview_webmcp_list.",
+  }),
+  arguments: Schema.optional(
+    Schema.Record(Schema.String, Schema.Unknown).annotate({
+      description: "JSON arguments matching the tool's inputSchema.",
+    }),
+  ),
+  returnChanges: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Include a diff of visible page changes after calling the tool. Default false.",
+    }),
+  ),
+  timeoutMs: OptionalTimeoutMs,
+});
+export type PreviewAutomationWebMcpCallInput = typeof PreviewAutomationWebMcpCallInput.Type;
+
+export const PreviewAutomationWebMcpCallResult = Schema.Struct({
+  url: Schema.String,
+  title: Schema.String,
+  tool: Schema.String,
+  value: Schema.Unknown,
+  dialogPending: Schema.optional(Schema.Boolean),
+  changes: Schema.optional(Schema.String),
+  accessibilityTree: Schema.optional(Schema.Unknown),
+  reason: Schema.optional(PreviewAutomationChangeReason),
+  consoleEntries: Schema.optional(Schema.Array(PreviewAutomationConsoleEntry)),
+  networkEntries: Schema.optional(Schema.Array(PreviewAutomationNetworkEntry)),
+});
+export type PreviewAutomationWebMcpCallResult = typeof PreviewAutomationWebMcpCallResult.Type;
 
 export const PreviewAutomationRecordingStatus = Schema.Struct({
   tabId: PreviewTabId,
