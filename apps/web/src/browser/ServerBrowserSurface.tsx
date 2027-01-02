@@ -624,7 +624,12 @@ export function ServerBrowserSurface(props: {
           if (next.controller !== "you") {
             setSelectMenu(null);
             clearInput();
-          } else if (previous?.controller !== "you") {
+          }
+          // The server forgets a size asked for in control, so a panel left watching says it again.
+          if (
+            previous === null ||
+            (next.controller === "you") !== (previous.controller === "you")
+          ) {
             const size = sizeRef.current;
             if (followSize && size) client.send({ type: "resize", ...size });
           }
