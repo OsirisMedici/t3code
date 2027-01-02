@@ -63,6 +63,8 @@ On desktop use **Servers** or **Forwarded ports** in the command palette to forw
 
 The first streamed tab downloads about 120 MB of Chromium. On minimal Linux or Ubuntu 23.10+, run `sudo t3 browser setup` once to install libraries, fonts and the sandbox profile. Run T3 Code itself as a regular user.
 
+To use a Chromium browser already installed on the host, set `T3CODE_SERVER_BROWSER_EXECUTABLE` to its absolute path before starting T3 Code. You keep that browser updated. Some sites still refuse sign-in.
+
 ## Link another environment
 
 To let agents work across machines, open **Settings → Environments → Linked environments → Link** on the source. Select the target and access level. Links are one-way unless you choose **Also link … back**. They don't chain and expire after 30 idle days.
