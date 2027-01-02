@@ -26,7 +26,7 @@ import {
 } from "@t3tools/shared/nodeRuntime";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as Digest from "effect/crypto/Digest";
-import type * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -68,9 +68,11 @@ import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
   ANTIGRAVITY_HELPER_RESOURCE_MESSAGE,
   AntigravityHelperResourceError,
+  ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
+  antigravitySignInUnverified,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
@@ -438,6 +440,7 @@ export const AntigravityDriver: ProviderDriver<
     const digest = yield* Digest.Digest;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const random = yield* SecureRandom.SecureRandom;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const host = yield* ProviderHost.ProviderHost;
     const selfInvocation = yield* resolveSelfInvocation();
@@ -663,12 +666,13 @@ export const AntigravityDriver: ProviderDriver<
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
-      profileMcpLogFile?: string,
+      launchLogFile?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
         readonly spawn: AcpSessionRuntime.AcpSpawnInput;
         readonly profileMcpNames: ReadonlyArray<string>;
+        readonly logFile: string | undefined;
       },
       AcpErrors.AcpError | ProviderSetupError,
       Scope.Scope
@@ -727,17 +731,16 @@ export const AntigravityDriver: ProviderDriver<
         Effect.orElseSucceed((): ReadonlyArray<string> => []),
       );
       const logFile =
-        profileMcpLogFile === undefined
+        launchLogFile === undefined
           ? undefined
-          : yield* fileSystem
-              .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
-              .pipe(
-                Effect.as(profileMcpLogFile),
-                Effect.orElseSucceed(() => undefined),
-              );
+          : yield* fileSystem.makeDirectory(path.dirname(launchLogFile), { recursive: true }).pipe(
+              Effect.as(launchLogFile),
+              Effect.orElseSucceed(() => undefined),
+            );
       return {
         executable,
         profileMcpNames,
+        logFile,
         spawn: buildAntigravityAcpSpawnInput({
           installation: executable,
           profile,
@@ -834,6 +837,27 @@ export const AntigravityDriver: ProviderDriver<
       return { launch: { shell, logFile, csrfToken }, agent };
     });
 
+    const explainSignInFailure = Effect.fn("AntigravityDriver.explainSignInFailure")(
+      function* (
+        cause: AcpErrors.AcpError,
+        logFile: string | undefined,
+      ): Effect.fn.Return<never, AcpErrors.AcpError, FileSystem.FileSystem> {
+        if (logFile === undefined || !(yield* antigravitySignInUnverified(logFile))) {
+          return yield* cause;
+        }
+        const detail = ANTIGRAVITY_SIGN_IN_UNVERIFIED_MESSAGE;
+        // Orchestration replaces the native session when any cause is a transport error, which
+        // `cause` is if agy opened a browser. So this is a request error and leaves `cause` out.
+        return yield* new AcpErrors.AcpRequestError({
+          code: -32603,
+          errorMessage: detail,
+          method: "authenticate",
+          cause: new ProviderSetupError({ instanceId, operation: "runtime", detail }),
+        });
+      },
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+    );
+
     const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
       options?: { readonly shareProcess: boolean },
@@ -850,12 +874,21 @@ export const AntigravityDriver: ProviderDriver<
         profileMcpCsrfToken,
         ...runtimeInput
       } = input;
-      const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
+      // Launches overlap, so each one needs its own log to explain its own sign-in failure.
+      const launchLogFile =
+        profileMcpLogFile ??
+        (yield* random.uuidV4().pipe(
+          Effect.map((id) =>
+            path.join(profileDirectory, "antigravity-acp", "log", `acp-server-t3-${id}.log`),
+          ),
+          Effect.orElseSucceed(() => undefined),
+        ));
+      const { executable, spawn, profileMcpNames, logFile } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
-        profileMcpLogFile,
+        launchLogFile,
       );
       // Kept out of `spawn`: a token of its own in the shared process key would stop all sharing.
       const csrfEnvironment =
@@ -900,7 +933,7 @@ export const AntigravityDriver: ProviderDriver<
                       cwd: profileDirectory,
                       env: { ...shared.process, ...csrfEnvironment },
                     },
-                    profileMcpLogFile,
+                    logFile,
                     profileMcpCsrfToken,
                   ),
                   onSession: ({ shell }, sessionId) =>
@@ -940,10 +973,22 @@ export const AntigravityDriver: ProviderDriver<
         }
         return yield* runtime.start();
       });
+      const explained = <A>(launch: Effect.Effect<A, AcpErrors.AcpError>) =>
+        launch.pipe(
+          Effect.catchIf(isAntigravitySignInRequiredError, (cause) =>
+            // A shared process may have been started with another launch's log.
+            explainSignInFailure(cause, sharedLogFile ?? logFile),
+          ),
+        );
       return {
         ...runtime,
         profileMcpLogFile: sharedLogFile,
         profileMcpCsrfToken: sharedCsrfToken,
+        // After a restart, one of these launches agy in place of `start`.
+        newSession: (...args) => explained(runtime.newSession(...args)),
+        loadSession: (...args) => explained(runtime.loadSession(...args)),
+        resumeSession: (...args) => explained(runtime.resumeSession(...args)),
+        forkSession: (...args) => explained(runtime.forkSession(...args)),
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>
@@ -951,7 +996,7 @@ export const AntigravityDriver: ProviderDriver<
             ),
           ),
         start: () =>
-          startCompatible().pipe(
+          explained(startCompatible()).pipe(
             Effect.tapError((cause): Effect.Effect<void> =>
               runtimeInput.onAuthorizationUrl === undefined &&
               isAntigravitySignInRequiredError(cause)
@@ -1475,7 +1520,7 @@ export const AntigravityDriver: ProviderDriver<
                       cause.operation === "resolve" ||
                       cause.operation === "start")
                   ? cause.detail
-                  : cause._tag === "AcpTransportError" &&
+                  : (cause._tag === "AcpTransportError" || cause._tag === "AcpRequestError") &&
                       isProviderSetupError(cause.cause) &&
                       cause.cause.operation === "runtime"
                     ? cause.cause.detail

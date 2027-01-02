@@ -40,6 +40,8 @@ const newSessionErrorData =
     : Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(
         process.env.T3_ACP_NEW_SESSION_ERROR_DATA,
       );
+// Message of an internal error response to `authenticate`, as Antigravity sends without a usable sign-in.
+const authenticateError = process.env.T3_ACP_AUTHENTICATE_ERROR;
 const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
 const promptError =
   process.env.T3_ACP_PROMPT_ERROR === undefined
@@ -322,6 +324,9 @@ const program = Effect.gen(function* () {
   // Antigravity requires GEMINI_API_KEY for API key authentication.
   yield* agent.handleAuthenticate((request) =>
     Effect.gen(function* () {
+      if (authenticateError !== undefined) {
+        return yield* AcpError.AcpRequestError.internalError(authenticateError);
+      }
       if (antigravityProfile) {
         if (
           request.methodId !== "oauth-personal" &&
