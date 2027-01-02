@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off preferSchemaOverJson:off globalDate:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date -- a standalone benchmark that reads and prints its own reports.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -7,11 +7,11 @@ import {
   PreviewAutomationHost,
   PreviewAutomationStatus,
   type PreviewAutomationResizeInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
 import { previewPdfAssetUrl, resolveAddressBarInput } from "@t3tools/shared/preview";
 import { resolvePreviewViewport } from "@t3tools/shared/previewViewport";
 import { normalizeSearchQuery, scoreSubsequenceMatch } from "@t3tools/shared/searchRanking";
-import { Schema } from "effect";
+import * as Schema from "effect/Schema";
 
 const HELP = `Usage:
   bun run verify:bench [--samples <n>] [--save <file>] [--compare <baseline.json>] [--json] [--no-write]

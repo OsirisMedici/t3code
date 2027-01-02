@@ -7,9 +7,29 @@ import { reportAtomCommandResult, settlePromise } from "../state/runtime.ts";
  */
 export interface CloudAccountSource {
   readonly addListener: (
-    listener: (resources: { readonly user?: { readonly id: string } | null | undefined }) => void,
+    listener: (resources: {
+      readonly client?:
+        | {
+            readonly id?: string | null | undefined;
+            readonly signedInSessions?: ReadonlyArray<unknown> | undefined;
+          }
+        | null
+        | undefined;
+      readonly user?: { readonly id: string } | null | undefined;
+    }) => void,
   ) => () => void;
 }
+
+/**
+ * Clerk's load status cannot prove its API answered: offline it emits an
+ * id-less client, a failed launch fetch emits a "client_init" placeholder
+ * built from the session cookie, and Expo's resource cache starts empty with a
+ * "client_DUMMY_ID" placeholder. Only a real /v1/client response has an id.
+ */
+const PLACEHOLDER_CLIENT_IDS = new Set(["client_init", "client_DUMMY_ID"]);
+export const isClientFromClerkApi = (
+  client: { readonly id?: string | null | undefined } | null | undefined,
+) => Boolean(client?.id) && !PLACEHOLDER_CLIENT_IDS.has(client?.id ?? "");
 
 interface CloudAccountSignIn {
   readonly _tag: "SignIn";
@@ -32,9 +52,10 @@ export type CloudAccountStep =
 /**
  * `previous` is undefined until Clerk's first emission. A first emission that
  * is signed out still cleans up, so data left by an account that signed out
- * while the app was closed does not linger.
+ * while the app was closed does not linger. The service only plans that step
+ * once Clerk's API has confirmed the sign-out.
  */
-export function planCloudAccountStep(
+function planCloudAccountStep(
   previous: string | null | undefined,
   next: string | null,
 ): CloudAccountStep {
@@ -72,6 +93,8 @@ export interface CloudAccountHandlers<S extends CloudAccountSource> {
     readonly isAccountTransition: boolean;
   }) => void;
   readonly onSignOutTransition?: () => void;
+  /** Runs at once for every signed-in account the source names, before any cleanup or restore. */
+  readonly onAccountObserved?: (accountId: string, source: S) => void;
   /** Releases credentials when the service stops observing a Clerk instance. */
   readonly detach: () => void;
 }
@@ -158,6 +181,7 @@ export function createCloudAccountService<S extends CloudAccountSource>(
   };
 
   const observe = (source: S, next: string | null) => {
+    if (next !== null) handlers.onAccountObserved?.(next, source);
     const previousState = state;
     if (previousState._tag === "Failed" && previousState.accountId === next) {
       generation += 1;
@@ -200,7 +224,18 @@ export function createCloudAccountService<S extends CloudAccountSource>(
           // Clerk reports `user: undefined` until it loads; pending sessions
           // still carry a user and count as signed in.
           if (resources.user === undefined) return;
-          observe(source, resources.user?.id ?? null);
+          const next = resources.user?.id ?? null;
+          // An unreachable Clerk API at launch looks signed out; stay unobserved
+          // until Clerk confirms it, so saved environments survive offline starts.
+          // A client that loads later emits before one of its sessions is selected.
+          if (
+            next === null &&
+            state._tag === "Unobserved" &&
+            (!isClientFromClerkApi(resources.client) || resources.client?.signedInSessions?.length)
+          ) {
+            return;
+          }
+          observe(source, next);
         }),
       };
       attached = current;

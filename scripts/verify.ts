@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a standalone gate that spawns checks and prints timings.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -6,10 +6,12 @@ import * as NodeUtil from "node:util";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
 const HELP = `Usage:
-  bun run verify [ref] [--core] [--browser] [--no-bench] [--bench-baseline <file>]
+  bun run verify [ref=origin/main] [--core] [--browser] [--no-bench] [--bench-baseline <file>]
+
+After an upstream sync, pass upstream/main so only the fork's own changes are checked.
 
 Deterministic pre-push / pre-Nightly-build gate:
-  1. Static checks: format, lint, and typecheck across touched or core packages
+  1. Static checks: format, then lint and typecheck across touched or core packages
   2. Test gate: changed unit tests + core fork regression suite + all *.fork.test.{ts,tsx}
   3. Speed benchmark hook: runs scripts/verify-bench.ts and records ms timings`;
 
@@ -29,7 +31,7 @@ const FORK_CORE_REGRESSION_TESTS: ReadonlyArray<string> = [
   "apps/server/src/preview/PreviewBrowser.test.ts",
   "packages/client-runtime/src/preview/serverBrowserStream.test.ts",
   "packages/shared/src/preview.test.ts",
-  "packages/contracts/src/preview.test.ts",
+  "packages/contracts/src/previewAutomation.test.ts",
   "scripts/verify.test.ts",
   "scripts/verify-bench.test.ts",
 ];
@@ -274,6 +276,14 @@ if (import.meta.main) {
       ? changedCodeFiles
       : DEFAULT_LINT_FALLBACK_FILES.filter((file) => NodeFS.existsSync(NodePath.join(root, file)));
 
+  const packageDirs = packages
+    .filter((pkg) => typecheckPackages.includes(pkg.name))
+    .map((pkg) => pkg.dir);
+  const checkPaths = [
+    ...packageDirs,
+    ...lintFiles.filter((file) => !packageDirs.some((dir) => file.startsWith(`${dir}/`))),
+  ];
+
   const vpBin = resolveVpBinary(root);
   const env = process.stdout.isTTY ? { ...process.env, FORCE_COLOR: "1" } : process.env;
 
@@ -289,25 +299,19 @@ if (import.meta.main) {
       args: ["fmt", "--check", "--no-error-on-unmatched-pattern", ...presentChanged],
     });
   }
-  if (lintFiles.length > 0) {
+  if (checkPaths.length > 0) {
     steps.push({
-      name: `lint (${lintFiles.length} files)`,
+      name: `lint + types (${typecheckPackages.length} packages)`,
       command: vpBin,
-      args: ["lint", ...lintFiles],
-    });
-  }
-  if (typecheckPackages.length > 0) {
-    steps.push({
-      name: `typecheck (${typecheckPackages.length} packages)`,
-      command: vpBin,
+      // Only this build of Oxlint has the Effect rules and type errors.
       args: [
-        "run",
-        "--cache",
-        "--parallel",
-        "--concurrency-limit",
-        "4",
-        ...typecheckPackages.flatMap((name) => ["--filter", name]),
-        "typecheck",
+        "exec",
+        "effect-tsgo",
+        "vp",
+        "check",
+        "--no-fmt",
+        "--no-error-on-unmatched-pattern",
+        ...checkPaths,
       ],
     });
   }

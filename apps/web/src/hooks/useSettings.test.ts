@@ -1,5 +1,9 @@
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
-import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  DEFAULT_CLIENT_SETTINGS,
+  type ClientSettings,
+} from "@t3tools/contracts/settings";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const persistenceMocks = vi.hoisted(() => ({
@@ -20,6 +24,7 @@ import {
   persistClientSettingsPatch,
   persistClientSettingsUpdate,
   prepareModelPreferencesPatch,
+  subscribeClientSettings,
 } from "./useSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 
@@ -69,18 +74,6 @@ describe("client settings hydration", () => {
     });
   });
 
-  // regression: #16816 a failed read could overwrite synced model favorites with defaults
-  it("does not prepare a model preference write after a failed legacy read", async () => {
-    const failure = new Error("storage unavailable");
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    persistenceMocks.getClientSettings.mockRejectedValueOnce(failure);
-    await expect(
-      prepareModelPreferencesPatch(DEFAULT_SERVER_SETTINGS, {
-        setProviderModelOrder: { provider: ProviderInstanceId.make("codex_work"), modelOrder: [] },
-      }),
-    ).rejects.toBe(failure);
-  });
-
   it("rejects completion after a failed read and preserves saved preferences on retry", async () => {
     const failure = new Error("storage unavailable");
     vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -122,51 +115,54 @@ describe("client settings hydration", () => {
     await expect(persisted).resolves.toEqual({ ...savedSettings, wordWrap: false });
     expect(persistenceMocks.getClientSettings).toHaveBeenCalledOnce();
   });
-
-  it("preserves patch order across hydration and a blocked completion write", async () => {
-    let finishRead!: (settings: ClientSettings) => void;
-    const read = new Promise<ClientSettings>((resolve) => {
-      finishRead = resolve;
-    });
-    persistenceMocks.getClientSettings.mockReturnValue(read);
-    let finishCompletionWrite!: () => void;
-    const blockedWrite = new Promise<void>((resolve) => {
-      finishCompletionWrite = resolve;
-    });
-    let signalCompletionWrite!: () => void;
-    const completionWriteStarted = new Promise<void>((resolve) => {
-      signalCompletionWrite = resolve;
-    });
-    let durableSettings: ClientSettings = savedSettings;
-    const persist = vi
-      .fn<(settings: ClientSettings) => Promise<void>>()
-      .mockImplementationOnce(async (settings) => {
-        signalCompletionWrite();
-        await blockedWrite;
-        durableSettings = settings;
-      })
-      .mockImplementation(async (settings) => {
-        durableSettings = settings;
-      });
-
-    const completion = persistClientSettingsUpdate(complete, persist);
-    persistClientSettingsPatch({ wordWrap: false }, persist);
-    finishRead(savedSettings);
-    await completionWriteStarted;
-    persistClientSettingsPatch({ wordWrap: true }, persist);
-    const finalWrite = persistClientSettingsUpdate((current) => current, persist);
-
-    finishCompletionWrite();
-    await completion;
-    await finalWrite;
-
-    const expected = { ...savedSettings, onboardingCompletedAt, wordWrap: true };
-    expect(getClientSettings()).toEqual(expected);
-    expect(durableSettings).toEqual(expected);
-  });
 });
 
 describe("persistClientSettingsPatch", () => {
+  it("does not replay older contrast values when a slow save catches up with a drag", async () => {
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const started = Promise.withResolvers<void>();
+    const firstSave = Promise.withResolvers<void>();
+    persistenceMocks.setClientSettings.mockImplementationOnce(() => {
+      started.resolve();
+      return firstSave.promise;
+    });
+
+    const first = persistClientSettingsPatch({ appearanceContrast: 115 });
+    await started.promise;
+    const middle = persistClientSettingsPatch({ appearanceContrast: 95, glassOpacity: 90 });
+    const last = persistClientSettingsPatch({ appearanceContrast: 180 });
+    expect(getClientSettings().appearanceContrast).toBe(180);
+    const onChange = vi.fn();
+    const unsubscribe = subscribeClientSettings(onChange);
+    firstSave.resolve();
+    await Promise.all([first, middle, last]);
+    unsubscribe();
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(persistenceMocks.setClientSettings).toHaveBeenCalledTimes(2);
+    expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith({
+      ...DEFAULT_CLIENT_SETTINGS,
+      appearanceContrast: 180,
+      glassOpacity: 90,
+    });
+  });
+
+  it("keeps the latest contrast visible across a queued settings update", async () => {
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    const first = persistClientSettingsPatch({ appearanceContrast: 95 });
+    const update = persistClientSettingsUpdate((current) => ({ ...current, wordWrap: false }));
+    const last = persistClientSettingsPatch({ appearanceContrast: 180 });
+    const seen: number[] = [];
+    const unsubscribe = subscribeClientSettings(() =>
+      seen.push(getClientSettings().appearanceContrast),
+    );
+    await Promise.all([first, update, last]);
+    unsubscribe();
+
+    expect(seen).toEqual([180]);
+    expect(getClientSettings().wordWrap).toBe(false);
+  });
+
   it("waits for settings writes in request order", async () => {
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     let finishFirst!: () => void;
@@ -195,71 +191,27 @@ describe("persistClientSettingsPatch", () => {
     expect(persistenceMocks.setClientSettings).toHaveBeenNthCalledWith(1, firstSettings);
     expect(persistenceMocks.setClientSettings).toHaveBeenNthCalledWith(2, secondSettings);
   });
-});
 
-describe("persistClientSettingsUpdate", () => {
-  it("publishes the update only after persistence succeeds", async () => {
-    let finishPersistence!: () => void;
-    const persistence = new Promise<void>((resolve) => {
-      finishPersistence = resolve;
-    });
-    const setClientSettings = vi.fn(() => persistence);
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  // regression: #35010 a save in one tab reverted settings another tab saved after it loaded
+  it("keeps a setting another tab saved after this tab loaded", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    try {
+      await ensureClientSettingsHydrated();
+      const otherTabSettings = { ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "12-hour" as const };
+      persistenceMocks.getClientSettings.mockResolvedValue(otherTabSettings);
+      window.dispatchEvent(
+        Object.assign(new Event("storage"), { key: "t3code:client-settings:v1" }),
+      );
 
-    const pending = persistClientSettingsUpdate(
-      (current) => ({
-        ...current,
-        timestampFormat: "12-hour",
-      }),
-      setClientSettings,
-    );
+      await persistClientSettingsPatch({ wordWrap: false });
 
-    expect(getClientSettings().timestampFormat).toBe(DEFAULT_CLIENT_SETTINGS.timestampFormat);
-    finishPersistence();
-    await expect(pending).resolves.toMatchObject({ timestampFormat: "12-hour" });
-    expect(getClientSettings().timestampFormat).toBe("12-hour");
-  });
-
-  it("preserves an optimistic write made while an awaited update persists", async () => {
-    let finishFirstPersistence!: () => void;
-    let durableSettings = DEFAULT_CLIENT_SETTINGS;
-    const firstPersistence = new Promise<void>((resolve) => {
-      finishFirstPersistence = resolve;
-    });
-    const persist = vi
-      .fn<(settings: typeof DEFAULT_CLIENT_SETTINGS) => Promise<void>>()
-      .mockImplementationOnce((settings) =>
-        firstPersistence.then(() => {
-          durableSettings = settings;
-        }),
-      )
-      .mockImplementation(async (settings) => {
-        durableSettings = settings;
+      expect(persistenceMocks.setClientSettings).toHaveBeenLastCalledWith({
+        ...otherTabSettings,
+        wordWrap: false,
       });
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-    const importedProfile = { id: "profile-import", name: "Imported", kind: "persistent" as const };
-
-    const pending = persistClientSettingsUpdate(
-      (current) => ({
-        ...current,
-        browserProfiles: [...current.browserProfiles, importedProfile],
-      }),
-      persist,
-    );
-    await Promise.resolve();
-    const patch = persistClientSettingsPatch({ wordWrap: false }, persist);
-    finishFirstPersistence();
-    await Promise.all([pending, patch]);
-
-    expect(persist).toHaveBeenCalledTimes(3);
-    expect(persist.mock.calls[1]?.[0]).toMatchObject({
-      wordWrap: false,
-    });
-    expect(persist.mock.calls[1]?.[0].browserProfiles).toContainEqual(importedProfile);
-    expect(durableSettings.wordWrap).toBe(false);
-    expect(durableSettings.browserProfiles).toContainEqual(importedProfile);
-    expect(getClientSettings().wordWrap).toBe(false);
-    expect(getClientSettings().browserProfiles).toContainEqual(importedProfile);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

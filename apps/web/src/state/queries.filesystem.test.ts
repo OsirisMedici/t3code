@@ -1,4 +1,9 @@
-import { AuthFilesystemReadScope, EnvironmentId, type AuthSessionState } from "@t3tools/contracts";
+import { AuthFilesystemReadScope, type AuthSessionState } from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { VcsListRefsResult, VcsRef } from "@t3tools/contracts/git";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
@@ -8,6 +13,7 @@ const state = vi.hoisted(() => ({
   phase: "connected" as "connected" | "offline",
   sessionAtom: {},
   searchAtom: {},
+  searchRequests: vi.fn(),
   contentAtom: {},
   contentRequests: vi.fn(),
   contentError: null as string | null,
@@ -15,8 +21,13 @@ const state = vi.hoisted(() => ({
     matches: [{ path: "src/index.ts", lineNumber: 3, lineContent: "a match", matchRanges: [] }],
     truncated: false,
   },
+  listRefs: vi.fn(),
 }));
 
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock("react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react")>()),
   useCallback: <A>(callback: A) => callback,
@@ -28,22 +39,34 @@ vi.mock("./session", () => ({
   environmentSession: { sessionStateAtom: () => state.sessionAtom },
 }));
 vi.mock("./presentation", () => ({
-  useEnvironmentPresentation: () => ({
+  useEnvironmentConnection: () => ({
     isReady: true,
-    presentation: { connection: { phase: state.phase, error: null } },
+    connection: { phase: state.phase, error: null },
   }),
 }));
 vi.mock("./projects", () => ({
-  projectEnvironment: { searchEntries: () => state.searchAtom },
+  projectEnvironment: {
+    searchEntries: (target: unknown) => {
+      state.searchRequests(target);
+      return state.searchAtom;
+    },
+  },
   projectContentSearch: (target: unknown) => {
     state.contentRequests(target);
     return state.contentAtom;
   },
 }));
-vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
+vi.mock("../rpc/atomRegistry", async () => {
+  const AtomRegistry = await import("effect/reactivity/AtomRegistry");
+  return { appAtomRegistry: AtomRegistry.make() };
+});
 vi.mock("./orchestration", () => ({ orchestrationEnvironment: {} }));
 vi.mock("./threads", () => ({ useEnvironmentThread: vi.fn() }));
-vi.mock("./vcs", () => ({ vcsEnvironment: {} }));
+vi.mock("./vcs", () => ({
+  vcsEnvironment: {
+    listRefs: (target: unknown) => state.listRefs(target),
+  },
+}));
 vi.mock("./query", () => ({
   useEnvironmentQuery: (atom: unknown) => ({
     data:
@@ -67,7 +90,8 @@ vi.mock("./query", () => ({
   }),
 }));
 
-import { useProjectContentSearch } from "./queries";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readInitialBranchRefs, useComposerPathSearch, useProjectContentSearch } from "./queries";
 
 const target = {
   environmentId: EnvironmentId.make("test-environment"),
@@ -80,8 +104,10 @@ beforeEach(() => {
   state.sessionError = null;
   state.sessionWaiting = false;
   state.phase = "connected";
+  state.searchRequests.mockClear();
   state.contentRequests.mockClear();
   state.contentError = null;
+  state.listRefs.mockReset();
 });
 
 const contentTarget = {
@@ -91,6 +117,22 @@ const contentTarget = {
   wholeWord: true,
   useRegex: false,
 };
+
+it.each([{ query: "src", expected: "src" }])(
+  "bounds the path search request while preserving query identity: $query",
+  ({ query, expected }) => {
+    state.session = { authenticated: true, scopes: [AuthFilesystemReadScope] };
+    const result = useComposerPathSearch({ ...target, query: ` ${query} ` });
+
+    expect(state.searchRequests).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { cwd: target.cwd, query: expected, limit: 80 },
+    });
+    expect(result.searchedTarget).toMatchObject({ ...target, query });
+    expect(result.searchedQuery).toBe(query);
+    expect(result.isPending).toBe(false);
+  },
+);
 
 it("shows content-search denial before typing and never issues an unauthorized request", () => {
   state.session = { authenticated: true, scopes: [] };
@@ -142,4 +184,25 @@ it("fails closed after a session check fails, even with a cached grant and match
     isPending: false,
   });
   expect(state.contentRequests).not.toHaveBeenCalled();
+});
+
+it("waits out a failed attempt when a first send reads the project's branches", async () => {
+  const main: VcsRef = { name: "main", current: true, isDefault: true, worktreePath: null };
+  const page = Atom.make<AsyncResult.AsyncResult<VcsListRefsResult, Error>>(
+    AsyncResult.failure<VcsListRefsResult, Error>(Cause.fail(new Error("Git is busy."))),
+  );
+  state.listRefs.mockReturnValue(page);
+
+  const refs = readInitialBranchRefs(target.environmentId, target.cwd);
+  appAtomRegistry.set(
+    page,
+    AsyncResult.success<VcsListRefsResult, Error>({
+      refs: [main],
+      isRepo: true,
+      hasPrimaryRemote: true,
+      nextCursor: null,
+      totalCount: 1,
+    }),
+  );
+  await expect(refs).resolves.toEqual([main]);
 });

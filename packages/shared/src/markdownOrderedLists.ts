@@ -1,3 +1,4 @@
+import type { Root } from "mdast";
 import { asciiDigit, markdownLineEnding, markdownSpace } from "micromark-util-character";
 import type {
   Code,
@@ -10,7 +11,9 @@ import type {
   TokenizeContext,
   Tokenizer,
 } from "micromark-util-types";
-import type { Processor } from "unified";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { type Processor, unified } from "unified";
 
 const MAX_LIST_VALUE_DIGITS = 9;
 const MAX_LABEL_LINE_LENGTH = 160;
@@ -507,3 +510,97 @@ function attachOrderedListInterruption(this: Processor) {
 }
 
 export const remarkOrderedListInterruption = attachOrderedListInterruption;
+
+const MAY_HAVE_NON_ONE_ORDERED_LIST_UNDER_TEXT =
+  /(?:^|\r\n|\r|\n)[ \t>]*\S[^\r\n]*(?:\r\n|\r|\n)[ \t>]*(?:0\d*|[2-9]\d*|1\d+)[.)][ \t]+\S/;
+
+const orderedListBreakParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkOrderedListInterruption);
+
+export interface OrderedListInterruptionRewrite {
+  readonly source: string;
+  readonly toOriginal: (offset: number) => number;
+}
+
+/**
+ * Inserts container-aware blank lines before interrupting non-`1.` ordered lists so strict
+ * CommonMark renderers (Words, md4c) parse them as `<ol start="N">`, returning a UTF-16 offset
+ * mapper back into the original string.
+ */
+export function separateInterruptingOrderedLists(
+  markdown: string,
+): OrderedListInterruptionRewrite | null {
+  if (!MAY_HAVE_NON_ONE_ORDERED_LIST_UNDER_TEXT.test(markdown)) return null;
+  const edits: Array<{ readonly start: number; readonly content: string }> = [];
+  const visit = (node: Root | Root["children"][number]) => {
+    if (!("children" in node)) return;
+    const children = node.children;
+    for (let index = 0; index < children.length; index += 1) {
+      const child = children[index]!;
+      const previous = children[index - 1];
+      const start = child.position?.start;
+      if (
+        child.type === "list" &&
+        child.ordered === true &&
+        previous?.type === "paragraph" &&
+        start?.offset !== undefined &&
+        previous.position?.end.line === start.line - 1 &&
+        (child.start !== 1 || /^0+1[.)]/.test(markdown.slice(start.offset)))
+      ) {
+        let lineStart = start.offset;
+        while (lineStart > 0 && !/[\r\n]/.test(markdown[lineStart - 1]!)) lineStart -= 1;
+        const ending =
+          lineStart >= 2 && markdown[lineStart - 2] === "\r" && markdown[lineStart - 1] === "\n"
+            ? "\r\n"
+            : (markdown[lineStart - 1] ?? "\n");
+        const [, prefix = ""] = /^([ \t>]*)/.exec(markdown.slice(lineStart)) ?? [];
+        edits.push({
+          start: lineStart,
+          content: `${prefix.replace(/[ \t]+$/, "")}${ending}`,
+        });
+      }
+      visit(child as Root["children"][number]);
+    }
+  };
+  visit(orderedListBreakParser.parse(markdown));
+  if (edits.length === 0) return null;
+
+  const parts: string[] = [];
+  const shifts: Array<{
+    readonly sourceStart: number;
+    readonly sourceEnd: number;
+    readonly totalAddedBefore: number;
+    readonly addedHere: number;
+  }> = [];
+  let cursor = 0;
+  let added = 0;
+  for (const edit of edits) {
+    parts.push(markdown.slice(cursor, edit.start), edit.content);
+    const sourceStart = edit.start + added;
+    const addedHere = edit.content.length;
+    shifts.push({
+      sourceStart,
+      sourceEnd: sourceStart + addedHere,
+      totalAddedBefore: added,
+      addedHere,
+    });
+    added += addedHere;
+    cursor = edit.start;
+  }
+  parts.push(markdown.slice(cursor));
+
+  return {
+    source: parts.join(""),
+    toOriginal: (offset: number) => {
+      let delta = 0;
+      for (const shift of shifts) {
+        if (offset < shift.sourceStart) break;
+        if (offset < shift.sourceEnd) return shift.sourceStart - shift.totalAddedBefore;
+        delta = shift.totalAddedBefore + shift.addedHere;
+      }
+      return Math.max(0, offset - delta);
+    },
+  };
+}

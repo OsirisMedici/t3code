@@ -1,11 +1,10 @@
 import { expect, it } from "@effect/vitest";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   McpCapabilityUnavailableError,
   PreviewAutomationUnavailableError,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/previewAutomation";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 
 import * as McpInvocationContext from "./McpInvocationContext.ts";
@@ -62,4 +61,46 @@ it.effect("refuses thread-owned capabilities to a caller signed in from outside 
     expect(error).toMatchObject({ capability: "preview", environmentId: "environment-1" });
     expect(error.threadId).toBeUndefined();
   });
+});
+
+it("acts at an administrator's ceiling for a client approved above it", () => {
+  const scope = (
+    access: McpInvocationContext.McpClientCaller["access"],
+    narrowedTo?: McpInvocationContext.ClientModes,
+  ): McpInvocationContext.McpInvocationScope => ({
+    environmentId: EnvironmentId.make("environment-1"),
+    requestNamespace: "client:session-1",
+    thread: undefined,
+    client: { sessionId: "session-1", label: "Claude Code", access, narrowedTo },
+    capabilities: new Set(["orchestration"]),
+    issuedAt: 1,
+  });
+  const modes = (invocation: McpInvocationContext.McpInvocationScope, ceiling?: "auto") =>
+    McpInvocationContext.clientModeCeiling(
+      McpInvocationContext.withRuntimeModeCeiling(invocation, ceiling).client,
+    );
+
+  expect(modes(scope("full-access"), "auto")).toEqual({
+    runtimeMode: "auto",
+    interactionMode: "default",
+  });
+  // A narrower request and the approved mode still win below the ceiling.
+  expect(
+    modes(
+      scope("full-access", { runtimeMode: "approval-required", interactionMode: "plan" }),
+      "auto",
+    ),
+  ).toEqual({ runtimeMode: "approval-required", interactionMode: "plan" });
+  expect(modes(scope("auto-accept-edits"), "auto").runtimeMode).toBe("auto-accept-edits");
+  expect(modes(scope("full-access")).runtimeMode).toBe("full-access");
+  // The scope says what the ceiling is, for a thread caller too.
+  expect(
+    McpInvocationContext.withRuntimeModeCeiling(scope("full-access"), "auto").runtimeModeCeiling,
+  ).toBe("auto");
+  expect(
+    McpInvocationContext.withRuntimeModeCeiling(
+      { ...scope("full-access"), client: undefined },
+      "auto",
+    ).runtimeModeCeiling,
+  ).toBe("auto");
 });

@@ -1,12 +1,11 @@
-import {
-  type AuthSessionId,
-  type BackgroundPolicySnapshot,
-  type BackgroundScope,
-  type ClientActivityLease,
-  type ClientActivityReportInput,
-  type HostPowerSnapshot,
-  type RpcClientId,
-} from "@t3tools/contracts";
+import type {
+  BackgroundPolicySnapshot,
+  BackgroundScope,
+  ClientActivityLease,
+  ClientActivityReportInput,
+  HostPowerSnapshot,
+} from "@t3tools/contracts/background";
+import type { AuthSessionId, RpcClientId } from "@t3tools/contracts/baseSchemas";
 import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
@@ -36,12 +35,16 @@ export class BackgroundPolicy extends Context.Service<
     readonly snapshot: Effect.Effect<BackgroundPolicySnapshot>;
     readonly shouldRunScopeWork: (scope: BackgroundScope) => Effect.Effect<boolean>;
     readonly shouldRunOpportunisticWork: Effect.Effect<boolean>;
+    /** Host power and lock state only, for server-owned work that no client lease asks for. */
+    readonly shouldRunHostWork: Effect.Effect<boolean>;
   }
 >()("t3/background/BackgroundPolicy") {}
 
+// A report's `recentlyInteracted` covers this long before it was sent.
+const RECENT_INPUT_MS = 120_000;
 const DEFAULT_LEASE_TTL_MS = 45_000;
 const MAX_LEASE_TTL_MS = 120_000;
-export const MAX_CLIENT_ACTIVITY_LEASES_PER_RPC_CLIENT = 16;
+const MAX_CLIENT_ACTIVITY_LEASES_PER_RPC_CLIENT = 16;
 
 function scopeKey(scope: BackgroundScope): string {
   switch (scope.type) {
@@ -107,6 +110,24 @@ function upsertClientActivityLease(
 
   next.set(key, lease);
   return next;
+}
+
+/**
+ * Whether someone used a web or desktop client in the last few minutes. Focus is left out: a focused
+ * window can sit unattended all night. After a phone message at `awaySinceMs`, only a report that
+ * proves later input counts.
+ */
+export function isComputerInUse(
+  leases: ReadonlyArray<ClientActivityLease>,
+  awaySinceMs: number | null,
+): boolean {
+  return leases.some(
+    (lease) =>
+      (lease.clientKind === "web" || lease.clientKind === "desktop-renderer") &&
+      lease.recentlyInteracted &&
+      (awaySinceMs === null ||
+        DateTime.toEpochMillis(lease.updatedAt) - RECENT_INPUT_MS >= awaySinceMs),
+  );
 }
 
 function isForegroundLease(lease: ClientActivityLease, now: DateTime.Utc): boolean {
@@ -261,6 +282,11 @@ export const make = Effect.fn("background.policy.make")(function* () {
     );
   });
 
+  const shouldRunHostWork = Effect.all([
+    hostPowerMonitor.snapshot,
+    backgroundActivitySettings,
+  ]).pipe(Effect.map(([hostPower, settings]) => !isHostConstrained(hostPower, settings)));
+
   const shouldRunOpportunisticWork = Effect.map(
     snapshot,
     (current) => current.shouldRunOpportunisticWork,
@@ -291,6 +317,7 @@ export const make = Effect.fn("background.policy.make")(function* () {
     snapshot,
     shouldRunScopeWork,
     shouldRunOpportunisticWork,
+    shouldRunHostWork,
   });
 });
 

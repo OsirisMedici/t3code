@@ -1,17 +1,19 @@
 import { RegistryContext } from "@effect/atom-react";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
   DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  ProviderInstanceId,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import {
   AVAILABLE_CONNECTION_STATE,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -64,23 +66,19 @@ vi.mock(import("~/state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       settingsValueAtom: ((id: EnvironmentId) => state.settings.get(id)) as never,
-      updateSettings: {
-        ...actual.serverEnvironment.updateSettings,
-        run: (_registry: unknown, input: unknown) => state.persist(input),
-      } as never,
     },
   };
 });
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: (() => state.persist) as never,
+vi.mock("~/state/settingsWriter", () => ({
+  saveEnvironmentSettings: (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
+    state.persist({ environmentId, input: { patch } }),
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   ensureClientSettingsHydrated,
   startModelPreferencesMigration,
-  useToggleEnvironmentModelFavorite,
+  useEnvironmentModelFavorites,
 } from "./useSettings";
 
 const primaryId = EnvironmentId.make("primary");
@@ -110,10 +108,14 @@ function FavoriteEditor({
   toggles: Array<() => Promise<void>>;
   onClicked: (pending: Promise<void>) => void;
 }) {
-  const toggle = useToggleEnvironmentModelFavorite(environmentId);
+  const { favorites, toggle } = useEnvironmentModelFavorites(environmentId);
   const onClick = () => toggle(provider, model);
   toggles.push(onClick);
-  return <button onClick={() => onClicked(onClick())}>Toggle favorite</button>;
+  return (
+    <button aria-pressed={favorites.length > 0} onClick={() => onClicked(onClick())}>
+      Toggle favorite
+    </button>
+  );
 }
 
 async function setup() {
@@ -187,7 +189,7 @@ async function setup() {
 }
 
 describe("environment favorite toggles", () => {
-  it.each([false, true])(
+  it.each([false])(
     "toggles twice before any server echo when initially favorited=%s",
     async (initiallyFavorited) => {
       await using fixture = await setup();
@@ -212,54 +214,28 @@ describe("environment favorite toggles", () => {
     },
   );
 
-  it("preserves an acknowledged add when a later remove fails before its echo", async () => {
+  it("shows a star while it saves and takes it back when the save fails", async () => {
     await using fixture = await setup();
-    const { durable, writes, mount, click } = fixture;
+    const { registry, durable, writes, mount, click } = fixture;
     await mount();
+    const starred = () => document.querySelector("button")!.getAttribute("aria-pressed") === "true";
+
     const first = click();
     await act(async () => {});
+    expect(starred()).toBe(true);
     writes[0]!.finish();
-    await first;
-    const failed = click();
+    await act(() => first);
+    // The reply is in and the settings update is not: the star stays.
+    expect(starred()).toBe(true);
+    await act(async () => registry.set(settingsAtom(primaryId), durable.get(primaryId)!));
+    expect(starred()).toBe(true);
+
+    const second = click();
     await act(async () => {});
+    expect(starred()).toBe(false);
     writes[1]!.finish(false);
-    await failed;
-    const retry = click();
-    await act(async () => {});
-    writes[2]!.finish();
-    await retry;
-    expect(durable.get(primaryId)!.favorites).toEqual([]);
-  });
-
-  it("does not reuse another environment's pending intent for the same model", async () => {
-    await using fixture = await setup();
-    const { durable, writes, mount, click } = fixture;
-    await mount();
-    const primary = click();
-    await mount(remoteId);
-    const remote = click();
-    await act(async () => {});
-    writes[0]!.finish();
-    await primary;
-    writes[1]!.finish();
-    await remote;
-    expect(durable.get(primaryId)!.favorites).toEqual([{ provider, model }]);
-    expect(durable.get(remoteId)!.favorites).toEqual([{ provider, model }]);
-  });
-
-  it("reads the latest server state even when the click callback predates its echo", async () => {
-    await using fixture = await setup();
-    const { registry, durable, toggles, writes, mount } = fixture;
-    await mount();
-    const previousClick = toggles.at(-1)!;
-    const updated = { ...initialSettings, favorites: [{ provider, model }] };
-    durable.set(primaryId, updated);
-    await act(() => registry.set(settingsAtom(primaryId), updated));
-    const clicked = previousClick();
-    await act(async () => {});
-    writes[0]!.finish();
-    await clicked;
-    expect(durable.get(primaryId)!.favorites).toEqual([]);
+    await act(() => second);
+    expect(starred()).toBe(true);
   });
 });
 

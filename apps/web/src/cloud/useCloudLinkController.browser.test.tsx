@@ -1,20 +1,22 @@
 import {
   AuthRelayReadScope,
   AuthRelayWriteScope,
-  EnvironmentId,
-  type EnvironmentCloudLinkStateResult,
-} from "@t3tools/contracts";
+  AuthAdministrativeClientScopes,
+  AuthRelayConfigureScope,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts/environmentHttp";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
   RelayEnvironmentLinkLimitExceededError,
   type RelayManagedEndpointProviderKind,
 } from "@t3tools/contracts/relay";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 
 const testState = vi.hoisted(() => ({
   scopes: new Set<string>(),
@@ -38,7 +40,7 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
         ? []
         : [
             [
-              "primary",
+              "service",
               { environment: { endpoint: { providerKind: testState.relayProviderKind } } },
             ],
           ],
@@ -66,6 +68,7 @@ vi.mock(import("../state/relay"), async (original) => {
 vi.mock(import("../state/session"), async (original) => ({
   ...(await original()),
   readEnvironmentScope: (_environmentId, scope) => testState.scopes.has(scope),
+  readEnvironmentCanConfigureRelay: () => testState.scopes.has(AuthRelayConfigureScope),
 }));
 vi.mock(import("../state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -73,15 +76,15 @@ vi.mock(import("../state/use-atom-command"), async (original) => ({
 }));
 vi.mock(import("./linkEnvironmentAtoms"), async (original) => ({
   ...(await original()),
-  linkPrimaryEnvironment: testState.link as never,
-  unlinkPrimaryEnvironment: testState.unlink as never,
-  updatePrimaryEnvironmentPreferences: testState.preferences as never,
+  linkEnvironment: testState.link as never,
+  unlinkEnvironment: testState.unlink as never,
+  updateEnvironmentPreferences: testState.preferences as never,
 }));
-vi.mock(import("./primaryCloudLinkState"), async (original) => ({
+vi.mock(import("./cloudLinkState"), async (original) => ({
   ...(await original()),
-  readCachedPrimaryCloudLinkState: () => testState.snapshot,
-  usePrimaryCloudLinkState: (() => ({
-    target,
+  readCachedCloudLinkState: () => testState.snapshot,
+  useCloudLinkState: ((environmentId: EnvironmentId | null) => ({
+    target: environmentId === null ? null : { environmentId },
     data: testState.renderedSnapshot,
     error: null,
     isPending: false,
@@ -93,15 +96,14 @@ vi.mock(import("./publicConfig"), async (original) => ({
   resolveRelayClerkTokenOptions: () => ({}) as never,
 }));
 
-import { CloudEnvironmentLinkError } from "./linkEnvironment";
-import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
+import {
+  CloudEnvironmentLinkError,
+  type CloudLinkDesiredState,
+} from "@t3tools/client-runtime/cloud-link";
+import { useCloudLinkStatePoll } from "./cloudLinkState";
+import { useCloudLinkController } from "./useCloudLinkController";
 
-const target = {
-  environmentId: EnvironmentId.make("primary"),
-  label: "Primary",
-  httpBaseUrl: "http://localhost:3773",
-  wsBaseUrl: "ws://localhost:3773/ws",
-};
+const target = { environmentId: EnvironmentId.make("service") };
 const linkedState: EnvironmentCloudLinkStateResult = {
   linked: true,
   cloudUserId: "account-1",
@@ -114,7 +116,7 @@ const linkedState: EnvironmentCloudLinkStateResult = {
 type Controller = ReturnType<typeof useCloudLinkController>;
 
 function ControllerProbe({ onRender }: { onRender: (controller: Controller) => void }) {
-  const value = useCloudLinkController();
+  const value = useCloudLinkController(target.environmentId);
   useLayoutEffect(() => {
     onRender(value);
   });
@@ -151,7 +153,7 @@ function expectNoMutations() {
 }
 
 function setup() {
-  testState.scopes = new Set([AuthRelayReadScope, AuthRelayWriteScope]);
+  testState.scopes = new Set(AuthAdministrativeClientScopes);
   testState.snapshot = linkedState;
   testState.renderedSnapshot = linkedState;
   testState.relayProviderKind = null;
@@ -193,33 +195,6 @@ describe("useCloudLinkController", () => {
     expectNoMutations();
   });
 
-  it.each([AuthRelayReadScope, AuthRelayWriteScope])(
-    "rechecks %s after requesting the cloud token",
-    async (scope) => {
-      using _setup = setup();
-      await using screen = await mountController();
-      testState.getToken.mockImplementationOnce(async () => {
-        testState.scopes.delete(scope);
-        return "clerk-token";
-      });
-
-      expect(await screen.reconcile({ managedTunnel: false, publish: false })).toBe(false);
-      expectNoMutations();
-    },
-  );
-
-  it("stops if the link-state read fails while requesting the cloud token", async () => {
-    using _setup = setup();
-    await using screen = await mountController();
-    testState.getToken.mockImplementationOnce(async () => {
-      testState.snapshot = null;
-      return "clerk-token";
-    });
-
-    expect(await screen.reconcile({ managedTunnel: true, publish: true })).toBe(false);
-    expectNoMutations();
-  });
-
   it("still lets an authorized user unlink when the cloud token is unavailable", async () => {
     using _setup = setup();
     await using screen = await mountController();
@@ -258,5 +233,57 @@ describe("useCloudLinkController", () => {
     expect(screen.controller()?.tunnelLimit).toBe(3);
     expect(screen.controller()?.operationError).toBeNull();
     expect(testState.toast).not.toHaveBeenCalled();
+  });
+});
+
+function PollProbe(props: { readonly refresh: () => void; readonly whileHidden?: boolean }) {
+  useCloudLinkStatePoll(props.refresh, 5_000, { whileHidden: props.whileHidden ?? false });
+  return null;
+}
+
+function fakeVisibility() {
+  const spy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  return {
+    set: (next: DocumentVisibilityState) => {
+      spy.mockReturnValue(next);
+      return act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    },
+    [Symbol.dispose]: () => spy.mockRestore(),
+  };
+}
+
+const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+
+describe("useCloudLinkStatePoll", () => {
+  it("pauses while hidden, then refreshes once and resumes on return", async () => {
+    const refresh = vi.fn();
+    using page = fakeVisibility();
+    using _timers = fakeTimers();
+    await using _screen = await render(<PollProbe refresh={refresh} />);
+    await advance(5_000);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await page.set("hidden");
+    await advance(60_000);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await page.set("visible");
+    expect(refresh).toHaveBeenCalledTimes(2);
+    await advance(5_000);
+    expect(refresh).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps polling hidden while a tunnel starts, and pauses once it is up", async () => {
+    const refresh = vi.fn();
+    using page = fakeVisibility();
+    using _timers = fakeTimers();
+    await using screen = await render(<PollProbe refresh={refresh} whileHidden />);
+    await page.set("hidden");
+    await advance(15_000);
+    expect(refresh).toHaveBeenCalledTimes(3);
+
+    await screen.rerender(<PollProbe refresh={refresh} />);
+    await advance(60_000);
+    expect(refresh).toHaveBeenCalledTimes(3);
   });
 });

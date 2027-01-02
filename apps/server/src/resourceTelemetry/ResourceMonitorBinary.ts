@@ -62,30 +62,6 @@ function binaryName(platform: NodeJS.Platform): string {
   return platform === "win32" ? "t3-resource-monitor.exe" : "t3-resource-monitor";
 }
 
-export type ResourceMonitorLinuxLibc = "gnu" | "musl";
-
-function detectResourceMonitorLinuxLibc(): ResourceMonitorLinuxLibc {
-  try {
-    const report = process.report?.getReport() as
-      | {
-          readonly header?: {
-            readonly glibcVersionRuntime?: unknown;
-          };
-        }
-      | undefined;
-    return typeof report?.header?.glibcVersionRuntime === "string" ? "gnu" : "musl";
-  } catch {
-    return "musl";
-  }
-}
-
-export const ResourceMonitorHostLinuxLibc = Context.Reference<ResourceMonitorLinuxLibc>(
-  "t3/resourceTelemetry/ResourceMonitorHostLinuxLibc",
-  {
-    defaultValue: detectResourceMonitorLinuxLibc,
-  },
-);
-
 function resourceMonitorPlatformKey(
   platform: NodeJS.Platform,
   architecture: NodeJS.Architecture,
@@ -102,7 +78,7 @@ function resourceMonitorPlatformKey(
 function resourceMonitorRustTarget(
   platform: NodeJS.Platform,
   architecture: NodeJS.Architecture,
-  linuxLibc?: ResourceMonitorLinuxLibc,
+  linuxLibc?: typeof HostProcess.LinuxLibc.Service,
 ): string | undefined {
   if (platform === "darwin") {
     return architecture === "arm64"
@@ -131,14 +107,14 @@ function resourceMonitorRustTarget(
   return undefined;
 }
 
-export const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function* () {
+const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
-  const linuxLibc = platform === "linux" ? yield* ResourceMonitorHostLinuxLibc : undefined;
+  const linuxLibc = platform === "linux" ? yield* HostProcess.LinuxLibc : undefined;
   const executableName = binaryName(platform);
   const platformKey = resourceMonitorPlatformKey(platform, architecture);
   const rustTarget = resourceMonitorRustTarget(platform, architecture, linuxLibc);
@@ -160,6 +136,11 @@ export const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(fu
   ].flatMap((crateDirectory) =>
     cargoOutputDirectories.map((directory) => path.join(crateDirectory, directory, executableName)),
   );
+  // Desktop builds ship the monitor beside the archive the server runs from: app.asar, or
+  // server.asar on Windows. The t3 CLI shim starts that server without config.resourceMonitorPath.
+  const desktopResourcesDir = /^(.*)[\\/](?:app|server)\.asar[\\/]/.exec(
+    path.resolve(import.meta.dirname),
+  )?.[1];
   const bundledCandidates =
     platformKey === undefined || rustTarget === undefined
       ? []
@@ -167,6 +148,9 @@ export const make = Effect.fn("resourceTelemetry.resourceMonitorBinary.make")(fu
           path.resolve(import.meta.dirname, "resource-monitor", platformKey, executableName),
           path.resolve(import.meta.dirname, "resource-monitor", executableName),
           path.resolve(import.meta.dirname, "../resource-monitor", executableName),
+          ...(desktopResourcesDir === undefined
+            ? []
+            : [path.join(desktopResourcesDir, "resource-monitor", executableName)]),
           ...sourceCandidates,
         ];
   if (overrideCandidates.length === 0 && bundledCandidates.length === 0) {

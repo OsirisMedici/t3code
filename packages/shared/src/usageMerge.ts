@@ -1,13 +1,13 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_MERGE_COMPATIBLE_SINCE,
-  type EnvironmentId,
   type UsageBucket,
   type UsageProviderKind,
   type UsageSource,
   type UsageSourceFingerprint,
   type UsageSummary,
   type UsageTokenTotals,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 
 export interface EnvironmentUsage {
   readonly environmentId: EnvironmentId;
@@ -43,6 +43,11 @@ export function isModelCostUnknown(model: ModelTotals): boolean {
   return model.records > 0 && model.unpricedRecords >= model.records;
 }
 
+export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenTotals) {
+  const thinking = Math.min(outputTokens, reasoningTokens);
+  return { thinking, otherOutput: outputTokens - thinking };
+}
+
 export interface DailyTotals {
   readonly day: string;
   readonly costUsd: number;
@@ -63,6 +68,44 @@ export interface CostQuality {
   readonly modelPricedShare: number;
   readonly unpricedShare: number;
   readonly cacheSavingsUsd: number;
+  readonly cacheSavingsStatus: "complete" | "partial" | "unavailable";
+}
+
+export class CacheSavings {
+  #hasRecords = false;
+  #hasPriced = false;
+  #hasUnknown = false;
+  amount = 0;
+
+  add(bucket: UsageBucket): void {
+    this.#hasRecords ||= bucket.records > 0;
+    const cached = bucket.totals.cachedInputTokens;
+    if (cached === 0) return;
+    this.amount += bucket.cacheSavingsUsd;
+    const priced = bucket.pricedCachedInputTokens;
+    if (priced !== undefined) {
+      this.#hasPriced ||= priced > 0;
+      this.#hasUnknown ||= priced < cached;
+      return;
+    }
+    // Older summaries only price savings for records split by category, so any unsplit cost is unknown.
+    const category = bucket.categoryCostUsd;
+    const known =
+      bucket.unpricedRecords === 0 &&
+      (category === undefined
+        ? bucket.costSource === "modelPriced"
+        : bucket.costUsd -
+            (category.input + category.cacheRead + category.cacheWrite + category.output) <
+          1e-5);
+    this.#hasPriced ||= known || bucket.cacheSavingsUsd !== 0;
+    this.#hasUnknown ||= !known;
+  }
+
+  get status(): CostQuality["cacheSavingsStatus"] {
+    if (!this.#hasRecords) return "unavailable";
+    if (!this.#hasUnknown) return "complete";
+    return this.#hasPriced ? "partial" : "unavailable";
+  }
 }
 
 export interface CategoryCost {
@@ -118,6 +161,34 @@ function fingerprintKey(fingerprint: UsageSourceFingerprint): string {
   ].join(" ");
 }
 
+// Sources are one directory when either their legacy key or their physicalSourceId matches.
+// physicalSourceId joins a directory read natively by Windows and through a WSL mount (path
+// and dev:ino both differ); the legacy key still joins installs whose host scopes differ.
+export function sourceIdentity(
+  fingerprints: Iterable<UsageSourceFingerprint>,
+): (fingerprint: UsageSourceFingerprint) => string {
+  const parent = new Map<string, string>();
+  const find = (key: string): string => {
+    const next = parent.get(key);
+    if (next === undefined || next === key) return key;
+    const root = find(next);
+    parent.set(key, root);
+    return root;
+  };
+  for (const fingerprint of fingerprints) {
+    if (fingerprint.physicalSourceId === undefined) continue;
+    const legacy = find(fingerprintKey(fingerprint));
+    const physical = find(`\u0000${fingerprint.provider}\u0000${fingerprint.physicalSourceId}`);
+    if (legacy !== physical) parent.set(legacy, physical);
+  }
+  return (fingerprint) => find(fingerprintKey(fingerprint));
+}
+
+// A Grok Build source is an account, not a directory. Its path has no key until the first read ends.
+function isAccountSource(fingerprint: UsageSourceFingerprint): boolean {
+  return /^cursor-account(:|$)/.test(fingerprint.resolvedHomePath);
+}
+
 function bucketsForSource(summary: UsageSummary, source: UsageSource): readonly UsageBucket[] {
   const providerSources = summary.sources.filter(
     (entry) => entry.fingerprint.provider === source.fingerprint.provider,
@@ -134,13 +205,18 @@ function bucketKey(bucket: UsageBucket): string {
   return JSON.stringify([bucket.day, bucket.hourStart ?? null, bucket.provider, bucket.model]);
 }
 
-function claimSources(environments: readonly EnvironmentUsage[]): {
-  readonly ownerByFingerprint: ReadonlyMap<string, EnvironmentId>;
+function claimSources(
+  environments: readonly EnvironmentUsage[],
+  sourceKey: (fingerprint: UsageSourceFingerprint) => string,
+): {
+  readonly ownerScanByFingerprint: ReadonlyMap<
+    string,
+    { readonly environment: EnvironmentUsage; readonly source: UsageSource }
+  >;
   readonly supplementalBucketsByEnvironment: ReadonlyMap<EnvironmentId, ReadonlySet<UsageBucket>>;
   readonly sessionsByFingerprint: ReadonlyMap<string, number>;
   readonly duplicates: readonly string[];
 } {
-  const ownerByFingerprint = new Map<string, EnvironmentId>();
   const ownerScanByFingerprint = new Map<
     string,
     { environment: EnvironmentUsage; source: UsageSource }
@@ -160,12 +236,13 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
     for (const environment of ordered) {
       for (const source of environment.summary.sources) {
         if (source.status !== status) continue;
-        const key = fingerprintKey(source.fingerprint);
-        if (ownerByFingerprint.has(key)) {
-          duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
+        const key = sourceKey(source.fingerprint);
+        if (ownerScanByFingerprint.has(key)) {
+          if (!isAccountSource(source.fingerprint)) {
+            duplicates.push(`${environment.label}: ${source.fingerprint.resolvedHomePath}`);
+          }
           continue;
         }
-        ownerByFingerprint.set(key, environment.environmentId);
         ownerScanByFingerprint.set(key, { environment, source });
         sessionsByFingerprint.set(key, source.distinctSessions);
       }
@@ -176,11 +253,14 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
   for (const environment of ordered) {
     for (const source of environment.summary.sources) {
       if (source.status !== "partial") continue;
-      const key = fingerprintKey(source.fingerprint);
+      const key = sourceKey(source.fingerprint);
       const owner = ownerScanByFingerprint.get(key);
+      // A scan under another model filter counts different records, so its cells are not missing ones.
       if (
         owner?.source.status !== "ok" ||
-        Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt)
+        Date.parse(environment.summary.readAt) <= Date.parse(owner.environment.summary.readAt) ||
+        JSON.stringify(environment.summary.modelFilter) !==
+          JSON.stringify(owner.environment.summary.modelFilter)
       ) {
         continue;
       }
@@ -209,7 +289,7 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
   }
 
   return {
-    ownerByFingerprint,
+    ownerScanByFingerprint,
     supplementalBucketsByEnvironment,
     sessionsByFingerprint,
     duplicates,
@@ -218,9 +298,10 @@ function claimSources(environments: readonly EnvironmentUsage[]): {
 
 function ownedContribution(
   environment: EnvironmentUsage,
-  ownerByFingerprint: ReadonlyMap<string, EnvironmentId>,
+  ownerScanByFingerprint: ReadonlyMap<string, { readonly source: UsageSource }>,
   supplementalBuckets: ReadonlySet<UsageBucket>,
   sessionsByFingerprint: ReadonlyMap<string, number>,
+  sourceKey: (fingerprint: UsageSourceFingerprint) => string,
 ): {
   readonly buckets: readonly UsageBucket[];
   readonly sessionsByProvider: ReadonlyMap<UsageProviderKind, number>;
@@ -230,8 +311,10 @@ function ownedContribution(
   const sessionsByProvider = new Map<UsageProviderKind, number>();
   for (const source of environment.summary.sources) {
     if (source.status === "missing") continue;
-    const key = fingerprintKey(source.fingerprint);
-    if (ownerByFingerprint.get(key) === environment.environmentId) {
+    const key = sourceKey(source.fingerprint);
+    // By source, not environment: one server can reach a directory through two
+    // mounts, and only the winning reading may count.
+    if (ownerScanByFingerprint.get(key)?.source === source) {
       const provider = source.fingerprint.provider;
       ownedProviders.add(provider);
       ownedSources.add(`${provider}\u0000${source.fingerprint.resolvedHomePath}`);
@@ -255,6 +338,115 @@ function ownedContribution(
   };
 }
 
+const periodOf = (bucket: UsageBucket) => bucket.hourStart ?? bucket.day;
+
+function recordsByPeriod(buckets: readonly UsageBucket[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const bucket of buckets) {
+    counts[periodOf(bucket)] = (counts[periodOf(bucket)] ?? 0) + bucket.records;
+  }
+  return counts;
+}
+
+/** Periods where the counted readings of an account's history hold events `own` lacks. */
+function periodsGainedElsewhere(
+  environment: EnvironmentUsage,
+  own: UsageSource,
+  environments: readonly EnvironmentUsage[],
+  claims: ReturnType<typeof claimSources>,
+  sourceKey: (fingerprint: UsageSourceFingerprint) => string,
+) {
+  const key = sourceKey(own.fingerprint);
+  const gained = (other: EnvironmentUsage, source: UsageSource) => {
+    let theirs = source.accountEvents;
+    let ours = own.accountEvents ?? {};
+    if (theirs === undefined) {
+      // Older servers send no counts. Their buckets have them, unless filtered differently.
+      theirs = recordsByPeriod(bucketsForSource(other.summary, source));
+      ours =
+        JSON.stringify(other.summary.modelFilter) ===
+        JSON.stringify(environment.summary.modelFilter)
+          ? recordsByPeriod(bucketsForSource(environment.summary, own))
+          : {};
+    }
+    return Object.keys(theirs).filter((period) => theirs[period]! > (ours[period] ?? 0));
+  };
+  const owner = claims.ownerScanByFingerprint.get(key);
+  const periods =
+    owner === undefined || owner.source === own ? [] : gained(owner.environment, owner.source);
+  for (const other of environments) {
+    const supplemental = claims.supplementalBucketsByEnvironment.get(other.environmentId);
+    if (supplemental === undefined) continue;
+    for (const source of other.summary.sources) {
+      if (source === own || sourceKey(source.fingerprint) !== key) continue;
+      const added = new Set(
+        bucketsForSource(other.summary, source)
+          .filter((bucket) => supplemental.has(bucket))
+          .map(periodOf),
+      );
+      if (added.size > 0) periods.push(...gained(other, source).filter((p) => added.has(p)));
+    }
+  }
+  return periods;
+}
+
+/**
+ * What one environment adds to the merged totals. A server fills gaps in the account history it
+ * read. When the reading counted from another environment has more events while those turns ran,
+ * they may be the same turns, so that period's filled turns are left out.
+ */
+function contributionOf(
+  environment: EnvironmentUsage,
+  environments: readonly EnvironmentUsage[],
+  claims: ReturnType<typeof claimSources>,
+  sourceKey: (fingerprint: UsageSourceFingerprint) => string,
+) {
+  const { ownerScanByFingerprint } = claims;
+  let { buckets, sessionsByProvider } = ownedContribution(
+    environment,
+    ownerScanByFingerprint,
+    claims.supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
+    claims.sessionsByFingerprint,
+    sourceKey,
+  );
+  for (const fill of environment.summary.sources) {
+    const { accountFill, fingerprint } = fill;
+    if (accountFill === undefined) continue;
+    if (ownerScanByFingerprint.get(sourceKey(fingerprint))?.source !== fill) continue;
+    const own = environment.summary.sources.find(
+      (source) =>
+        source.fingerprint.provider === fingerprint.provider &&
+        source.fingerprint.resolvedHomePath === accountFill.account,
+    );
+    if (own === undefined) continue;
+    const gained = periodsGainedElsewhere(environment, own, environments, claims, sourceKey);
+    if (gained.length === 0) continue;
+
+    const overlaps = (period: string) => {
+      const [first, last] = accountFill.spans?.[period] ?? [period, period];
+      return gained.some((other) => other >= first && other <= last);
+    };
+    buckets = buckets.filter(
+      (bucket) =>
+        bucket.provider !== fingerprint.provider ||
+        bucket.sourcePath !== fingerprint.resolvedHomePath ||
+        !overlaps(periodOf(bucket)),
+    );
+    let lostSessions = 0;
+    for (const { count, periods } of accountFill.sessions) {
+      // The events that replaced a session's turns in one period likely count that session.
+      if (periods.some(overlaps)) lostSessions += count;
+    }
+    if (lostSessions > 0) {
+      sessionsByProvider = new Map(sessionsByProvider).set(
+        fingerprint.provider,
+        (sessionsByProvider.get(fingerprint.provider) ?? 0) - lostSessions,
+      );
+    }
+  }
+  return { buckets, sessionsByProvider };
+}
+
 function bucketTokens(bucket: UsageBucket): number {
   // reasoningTokens is a subset of outputTokens and must not be added again.
   return (
@@ -267,6 +459,75 @@ function bucketTokens(bucket: UsageBucket): number {
 
 export function isCompatibleUsageContractVersion(version: number, expected: number): boolean {
   return version >= USAGE_MERGE_COMPATIBLE_SINCE && version <= expected;
+}
+
+interface ProviderSpend {
+  readonly usd: number;
+  readonly t3Usd: number;
+}
+
+/** What one computer's own history adds up to. Environments that read the same folder are one. */
+export interface ComputerUsage {
+  readonly environmentIds: ReadonlyArray<EnvironmentId>;
+  /** Only providers whose history could be read, even if there was none, and the part T3 Code ran. */
+  readonly spend: ReadonlyMap<UsageProviderKind, ProviderSpend>;
+}
+
+/** Each computer's cost by provider, counting every folder once as `mergeUsage` does. */
+export function usageByComputer(
+  environments: readonly EnvironmentUsage[],
+  expectedContractVersion: number,
+): ReadonlyArray<ComputerUsage> {
+  const current = environments.filter(({ summary }) =>
+    isCompatibleUsageContractVersion(summary.contractVersion, expectedContractVersion),
+  );
+  const sourceKey = sourceIdentity(
+    current.flatMap(({ summary }) => summary.sources.map(({ fingerprint }) => fingerprint)),
+  );
+  const claims = claimSources(current, sourceKey);
+  let computers: Array<{
+    readonly environmentIds: EnvironmentId[];
+    readonly folders: Set<string>;
+    readonly spend: Map<UsageProviderKind, ProviderSpend>;
+  }> = [];
+  const add = (
+    spend: Map<UsageProviderKind, ProviderSpend>,
+    provider: UsageProviderKind,
+    more: ProviderSpend,
+  ) => {
+    const known = spend.get(provider) ?? { usd: 0, t3Usd: 0 };
+    spend.set(provider, { usd: known.usd + more.usd, t3Usd: known.t3Usd + more.t3Usd });
+  };
+  for (const environment of current) {
+    const read = environment.summary.sources.filter(({ status }) => status !== "failed");
+    const computer = {
+      environmentIds: [environment.environmentId],
+      // Cursor's usage belongs to an account, which several computers can share.
+      folders: new Set(
+        read.flatMap(({ fingerprint }) =>
+          fingerprint.provider === "cursor" ? [] : [sourceKey(fingerprint)],
+        ),
+      ),
+      spend: new Map<UsageProviderKind, ProviderSpend>(
+        read.map(({ fingerprint }) => [fingerprint.provider, { usd: 0, t3Usd: 0 }]),
+      ),
+    };
+    const { buckets } = contributionOf(environment, current, claims, sourceKey);
+    for (const { provider, costUsd, t3CostUsd = 0 } of buckets) {
+      add(computer.spend, provider, { usd: costUsd, t3Usd: t3CostUsd });
+    }
+    const shared = computers.filter(({ folders }) =>
+      [...folders].some((folder) => computer.folders.has(folder)),
+    );
+    computers = computers.filter((known) => !shared.includes(known));
+    for (const known of shared) {
+      computer.environmentIds.unshift(...known.environmentIds);
+      for (const folder of known.folders) computer.folders.add(folder);
+      for (const [provider, spend] of known.spend) add(computer.spend, provider, spend);
+    }
+    computers.push(computer);
+  }
+  return computers;
 }
 
 const EMPTY_MERGED: MergedUsage = {
@@ -288,6 +549,7 @@ const EMPTY_MERGED: MergedUsage = {
     modelPricedShare: 0,
     unpricedShare: 0,
     cacheSavingsUsd: 0,
+    cacheSavingsStatus: "unavailable",
   },
   categoryCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, unsplit: 0 },
   speedCost: { standard: 0, fast: 0, ultrafast: 0, premium: 0 },
@@ -321,12 +583,12 @@ export function mergeUsage(
     }
   }
 
-  const {
-    ownerByFingerprint,
-    supplementalBucketsByEnvironment,
-    sessionsByFingerprint,
-    duplicates,
-  } = claimSources(current);
+  const sourceKey = sourceIdentity(
+    current.flatMap((environment) =>
+      environment.summary.sources.map((source) => source.fingerprint),
+    ),
+  );
+  const claims = claimSources(current, sourceKey);
 
   let costUsd = 0;
   let uncachedInputTokens = 0;
@@ -336,7 +598,7 @@ export function mergeUsage(
   let reasoningTokens = 0;
   let records = 0;
   let sessions = 0;
-  let cacheSavingsUsd = 0;
+  const savings = new CacheSavings();
   let providerReportedRecords = 0;
   let unpricedRecords = 0;
   const categoryCost = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
@@ -379,12 +641,7 @@ export function mergeUsage(
   const contributingEnvironments: EnvironmentId[] = [];
 
   for (const environment of current) {
-    const { buckets, sessionsByProvider } = ownedContribution(
-      environment,
-      ownerByFingerprint,
-      supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
-      sessionsByFingerprint,
-    );
+    const { buckets, sessionsByProvider } = contributionOf(environment, current, claims, sourceKey);
     if (buckets.length > 0) contributingEnvironments.push(environment.environmentId);
 
     for (const [providerKind, providerSessions] of sessionsByProvider) {
@@ -404,7 +661,7 @@ export function mergeUsage(
       const tokens = bucketTokens(bucket);
 
       costUsd += bucket.costUsd;
-      cacheSavingsUsd += bucket.cacheSavingsUsd;
+      savings.add(bucket);
       uncachedInputTokens += bucket.totals.uncachedInputTokens;
       cachedInputTokens += bucket.totals.cachedInputTokens;
       cacheCreationTokens += bucket.totals.cacheCreationTokens;
@@ -461,7 +718,9 @@ export function mergeUsage(
       };
       model.records += bucket.records;
       model.unpricedRecords += bucket.unpricedRecords;
-      if (bucket.records > 0) {
+      if (bucket.unpricedTokens !== undefined) {
+        model.unpricedTokens += bucket.unpricedTokens;
+      } else if (bucket.records > 0) {
         model.unpricedTokens += (tokens * bucket.unpricedRecords) / bucket.records;
       }
       modelAccumulator.set(modelKey, model);
@@ -562,7 +821,8 @@ export function mergeUsage(
       unpricedShare: records === 0 ? 0 : unpricedRecords / records,
       modelPricedShare:
         records === 0 ? 0 : (records - providerReportedRecords - unpricedRecords) / records,
-      cacheSavingsUsd,
+      cacheSavingsUsd: savings.amount,
+      cacheSavingsStatus: savings.status,
     },
     categoryCost: {
       ...categoryCost,
@@ -579,7 +839,7 @@ export function mergeUsage(
       ...speedCost,
       standard: Math.max(0, costUsd - speedCost.fast - speedCost.ultrafast),
     },
-    duplicateSources: duplicates,
+    duplicateSources: claims.duplicates,
     contributingEnvironments,
     contractMismatches,
   };

@@ -16,6 +16,15 @@ describe("planClaudeSkillDispatch", () => {
     expect(planClaudeSkillDispatch("echo $HOME then $unknown", SKILLS)).toBeUndefined();
   });
 
+  it("keeps a variable in code as written", () => {
+    const code = "```sh\necho $review now\n```";
+    expect(planClaudeSkillDispatch(code, SKILLS)).toBeUndefined();
+    expect(planClaudeSkillDispatch(`${code}\n$implement a fix`, SKILLS)).toEqual({
+      leadingText: `${code}\n/implement a fix`,
+      commandText: "/implement a fix",
+    });
+  });
+
   it("keeps the whole request ahead of a mid-prompt slash command", () => {
     expect(planClaudeSkillDispatch("ok, now $implement all the tickets", SKILLS)).toEqual({
       leadingText: "ok, now /implement all the tickets",
@@ -37,35 +46,14 @@ describe("planClaudeSkillDispatch", () => {
     });
   });
 
-  it("dispatches currency-prefixed mentions and preserves their source boundaries", () => {
-    for (const symbol of ["€", "£", "¥", "₹", "₩", "₿", "𑿝"]) {
-      expect(
-        planClaudeSkillDispatch(
-          `${symbol}review the diff, then ${symbol}implement the fixes`,
-          SKILLS,
-        ),
-      ).toEqual({
-        leadingText: "/review the diff, then /implement the fixes",
-        commandText: "/implement the fixes",
-      });
-      expect(planClaudeSkillDispatch(`${symbol}2spec for this`, SKILLS)).toEqual({
-        leadingText: undefined,
-        commandText: "/2spec for this",
-      });
-      expect(planClaudeSkillDispatch(`5${symbol}review ${symbol}unknown`, SKILLS)).toBeUndefined();
-    }
-  });
-
-  it("ignores currency amounts and compact monetary expressions", () => {
-    const skillsWithCurrency = skillMap([...SKILLS.keys(), "20", "20k", "100M", "1e6"]);
-    for (const symbol of ["$", "€", "£", "¥", "₹", "₩", "₿", "𑿝"]) {
-      expect(
-        planClaudeSkillDispatch(
-          `pay ${symbol}20 ${symbol}20k ${symbol}100M ${symbol}1e6 tomorrow`,
-          skillsWithCurrency,
-        ),
-      ).toBeUndefined();
-    }
+  it("separates punctuation typed after the last mention from the command name", () => {
+    expect(planClaudeSkillDispatch("ok, run $review, then stop.", SKILLS)).toEqual({
+      leadingText: "ok, run /review, then stop.",
+      commandText: "/review , then stop.",
+    });
+    expect(planClaudeSkillDispatch("请用 $review，$implement。", SKILLS)?.commandText).toBe(
+      "/implement 。",
+    );
   });
 
   it("bounds notes for repeated user-only skills and leaves the native dispatch unannotated", () => {

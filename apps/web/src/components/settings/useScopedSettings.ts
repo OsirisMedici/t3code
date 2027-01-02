@@ -1,34 +1,31 @@
-import { AuthSettingsWriteScope } from "@t3tools/contracts";
-import { useEnvironmentsWithScope } from "../../state/session";
-import {
-  requiredScopesForServerSettingsPatch,
-  EnvironmentAuthorizationError,
-} from "@t3tools/contracts";
-import { readEnvironmentScope } from "../../state/session";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
   DEFAULT_SERVER_SETTINGS,
   type ProjectScopedServerSettingKey,
   type ServerSettings,
   type UnifiedSettings,
-} from "@t3tools/contracts";
-
-import { persistClientSettingsPatch, useMergedSettings } from "../../hooks/useSettings";
-import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { toastManager } from "../ui/toast";
-import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
+} from "@t3tools/contracts/settings";
 import {
-  persistScopedSettingsPatch,
   planProjectOverridesClear,
   planScopedSettingsClear,
   planScopedSettingsPatch,
-  scopedSettingsAreMixed,
   scopedSettingsSource,
   type ProjectOverrideEntry,
   type ScopedSettingsPatch,
-} from "./scopedSettings";
+  type ScopedSettingsTarget,
+  type SettingField,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
+import { scopedSettingsSaveFailure } from "@t3tools/client-runtime/state/scoped-settings-writer";
+import { useEnvironmentsWithScope } from "../../state/session";
+import { useMessages, msg } from "gt-react";
+
+import { persistClientSettingsPatch, useMergedSettings } from "../../hooks/useSettings";
+
+import { saveScopedSettings } from "../../state/settingsWriter";
+import { toastManager } from "../ui/toast";
+import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
+import { targetsLackingModel } from "./useScopedModelAvailability";
 
 export function useScopedSettings<T = UnifiedSettings>(
   selector?: (settings: UnifiedSettings) => T,
@@ -48,81 +45,92 @@ export function useScopedSettingSource(keys: readonly (keyof ServerSettings)[]) 
 }
 
 function useRunScopedPlan() {
-  const persistServer = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
-  return (plan: ReturnType<typeof planScopedSettingsPatch>, onFailed?: () => void) => {
-    if (plan.unavailableReason) {
-      toastManager.add({
-        type: "warning",
-        title: "Setting not saved",
-        description: plan.unavailableReason,
-      });
+  const m = useMessages();
+  return (
+    environments: Parameters<typeof saveScopedSettings>[0],
+    planner: Parameters<typeof saveScopedSettings>[1],
+    onFailed?: () => void,
+  ) => {
+    const plan = planner(environments);
+    if (plan.hasClientWrite) persistClientSettingsPatch(plan.clientPatch);
+    void saveScopedSettings(environments, planner, m).then((result) => {
+      const failure = scopedSettingsSaveFailure(result, m);
+      if (failure === null) return;
       onFailed?.();
-      return;
-    }
-    void persistScopedSettingsPatch(
-      plan,
-      async (request) => {
-        const missing = requiredScopesForServerSettingsPatch(request.input.patch).find(
-          (scope) => !readEnvironmentScope(request.environmentId, scope),
-        );
-        if (missing)
-          return AsyncResult.failure(
-            Cause.fail(
-              new EnvironmentAuthorizationError({
-                requiredScope: missing,
-                message: "This connection lacks permission to change these settings.",
-              }),
-            ),
-          );
-        return persistServer(request);
-      },
-      persistClientSettingsPatch,
-    ).then(({ failedEnvironments, savedEnvironments, savedEnvironmentCount }) => {
-      if (failedEnvironments.length === 0) return;
-      onFailed?.();
-      toastManager.add({
-        type: "error",
-        title:
-          savedEnvironmentCount > 0 ? "Setting saved on some environments" : "Setting not saved",
-        description: [
-          ...failedEnvironments.map(
-            ({ label, message }) => `Could not save on ${label}: ${message}`,
-          ),
-          ...(savedEnvironmentCount > 0
-            ? [`Saved on ${savedEnvironments.map(({ label }) => label).join(", ")}.`]
-            : []),
-        ].join("\n"),
-      });
+      toastManager.add(failure);
     });
   };
 }
 
 export function useUpdateScopedSettings() {
-  const { scope, environments } = useSettingsScope();
+  const m = useMessages();
+  const { scope, environments, deviceOnly, targets, target } = useSettingsScope();
   const run = useRunScopedPlan();
-  /** `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. */
-  return (patch: ScopedSettingsPatch, options?: { readonly onFailed?: () => void }) =>
-    run(planScopedSettingsPatch(scope, environments, patch), options?.onFailed);
+  /**
+   * `onFailed` runs when any target rejects or drops the patch, so a draft can fall back. `source`
+   * is the target the values come from, when that is not the one shown.
+   */
+  return (
+    patch: ScopedSettingsPatch,
+    options?: { readonly onFailed?: () => void; readonly source?: ScopedSettingsTarget },
+  ) => {
+    const source = options?.source ?? target;
+    const lacking = source && targets.length > 1 ? targetsLackingModel(targets, source, patch) : [];
+    const lacks =
+      lacking.length === 0
+        ? null
+        : m(
+            msg`Model unavailable on ${{ environments: [...new Set(lacking.map(({ label }) => label))].join(", ") }}. Kept the existing selection there.`,
+          );
+    if (lacks !== null) {
+      toastManager.add({ type: "warning", title: lacks });
+      if (lacking.length === targets.length) {
+        options?.onFailed?.();
+        return;
+      }
+    }
+    const refuses = ({
+      environmentId,
+      projectId,
+    }: Pick<ScopedSettingsTarget, "environmentId" | "projectId">) =>
+      lacking.some(
+        (entry) => entry.environmentId === environmentId && entry.projectId === projectId,
+      )
+        ? lacks
+        : null;
+    run(
+      environments,
+      (current) => planScopedSettingsPatch(scope, current, patch, { deviceOnly, refuses }, m),
+      options?.onFailed,
+    );
+  };
 }
 
 export function useClearScopedSettings() {
+  const m = useMessages();
   const context = useOptionalSettingsScope();
   const run = useRunScopedPlan();
-  return (keys: readonly ProjectScopedServerSettingKey[]) => {
+  return (keys: readonly ProjectScopedServerSettingKey[], field?: SettingField) => {
     if (context === null) return;
-    run(planScopedSettingsClear(context.scope, context.environments, keys));
+    run(context.environments, (current) =>
+      planScopedSettingsClear(context.scope, current, keys, { field }, m),
+    );
   };
 }
 
 export function useClearProjectOverrides() {
+  const m = useMessages();
   const context = useOptionalSettingsScope();
   const run = useRunScopedPlan();
   return (
     entries: readonly ProjectOverrideEntry[],
     keys: readonly ProjectScopedServerSettingKey[],
+    field?: SettingField,
   ) => {
     if (context === null) return;
-    run(planProjectOverridesClear(context.environments, entries, keys));
+    run(context.environments, (current) =>
+      planProjectOverridesClear(current, entries, keys, field, m),
+    );
   };
 }
 

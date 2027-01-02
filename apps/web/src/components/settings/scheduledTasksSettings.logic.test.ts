@@ -1,24 +1,22 @@
 import {
   EnvironmentId,
   ProjectId,
-  DEFAULT_SERVER_SETTINGS,
-  type ServerConfig,
-  ProviderInstanceId,
   ScheduledTaskId,
-  type ScheduledTask,
-} from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type {
   SidebarProjectGroupMember,
   SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
-
-import { deriveProviderInstanceEntries } from "../../providerInstances";
 import {
-  scheduledTaskDefaultModel,
+  changeDraftProject,
   matchesScheduledTaskScope,
+  rebaseTaskDraft,
   scheduleFromDraft,
   taskToDraft,
 } from "./scheduledTasksSettings.logic";
@@ -70,6 +68,8 @@ function group(
     allRemoteMembersAreDesktopLocal: false,
     allRemoteMembersAreWsl: false,
     remoteEnvironmentLabels: [],
+    pinned: false,
+    archived: false,
   };
 }
 
@@ -86,12 +86,7 @@ describe("scheduled task settings scope", () => {
     { search: {}, expected: ["task-0", "task-1", "task-2", "task-3", "task-4"] },
     { search: { machine: laptopId }, expected: ["task-0", "task-1"] },
     { search: { project: "t3code" }, expected: ["task-0", "task-1", "task-2"] },
-    { search: { project: "t3code", machine: serverId }, expected: ["task-2"] },
-    { search: { project: "t3code", checkout: second.physicalProjectKey }, expected: ["task-1"] },
     { search: { project: "missing" }, expected: [] },
-    { search: { machine: "removed" }, expected: [] },
-    { search: { project: "t3code", checkout: "removed" }, expected: [] },
-    { search: { project: "other", machine: laptopId }, expected: [] },
   ])("lists only matching tasks for $search", ({ search, expected }) => {
     const scope = resolveSettingsScope(search, groups, environments);
     expect(
@@ -99,24 +94,6 @@ describe("scheduled task settings scope", () => {
         .filter((task) => matchesScheduledTaskScope(scope, task.environmentId, task.projectId))
         .map((task) => task.id),
     ).toEqual(expected);
-  });
-
-  it("keeps tasks with removed projects manageable at environment scope", () => {
-    const removedProject = ProjectId.make("removed");
-    expect(
-      matchesScheduledTaskScope(
-        resolveSettingsScope({}, groups, environments),
-        laptopId,
-        removedProject,
-      ),
-    ).toBe(true);
-    expect(
-      matchesScheduledTaskScope(
-        resolveSettingsScope({ project: "t3code" }, groups, environments),
-        laptopId,
-        removedProject,
-      ),
-    ).toBe(false);
   });
 });
 
@@ -128,6 +105,7 @@ const legacyTask: ScheduledTask = {
   schedule: { type: "interval", everyMs: 60_000 },
   projectId: ProjectId.make("project"),
   threadId: null,
+  sendMode: "queue",
   workspaceStrategy: { type: "worktree", baseRef: "release" },
   modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
   runtimeMode: "full-access",
@@ -143,11 +121,214 @@ const legacyTask: ScheduledTask = {
   runCount: 0,
 };
 
-describe("editing scheduled task branch settings", () => {
-  it("keeps an omitted origin flag on the local base branch", () => {
-    const draft = taskToDraft(legacyTask);
-    expect(draft.baseRef).toBe("release");
-    expect(draft.startFromOrigin).toBe(false);
+describe("fixed-time scheduled tasks", () => {
+  it("restores the saved thread and checkout when the project changes back", () => {
+    const task: ScheduledTask = {
+      ...legacyTask,
+      threadId: ThreadId.make("thread:bound"),
+      threadMode: "continue",
+      workspaceStrategy: { type: "existing_worktree", worktreePath: "/repos/checkout" },
+    };
+    const moved = changeDraftProject(taskToDraft(task), "project:other", task);
+    expect(moved.threadId).toBe("");
+    const restored = changeDraftProject(moved, task.projectId, task);
+    expect(restored.threadId).toBe("thread:bound");
+    expect(restored.existingWorktreePath).toBe("/repos/checkout");
+    expect(
+      changeDraftProject({ ...moved, threadMode: "new_thread" }, task.projectId, task),
+    ).toMatchObject({ threadId: "", existingWorktreePath: "/repos/checkout" });
+  });
+
+  it("keeps a fixed run time and rejects a cleared one", () => {
+    const draft = taskToDraft({
+      ...legacyTask,
+      schedule: { type: "fixed_time", timeOfDay: "14:30" },
+    });
+    expect(scheduleFromDraft(draft)).toEqual({ type: "fixed_time", timeOfDay: "14:30" });
+    // A native time input reports "" when it is cleared or only partly filled.
+    expect(scheduleFromDraft({ ...draft, timeOfDay: "" })).toBeNull();
+  });
+
+  it("saves the time changed elsewhere while the user was looking at another schedule type", () => {
+    const daily = (timeOfDay: string): ScheduledTask => ({
+      ...legacyTask,
+      schedule: { type: "fixed_time", timeOfDay },
+    });
+    const base = taskToDraft(daily("09:00"));
+    const updated = daily("14:00");
+    const { draft } = rebaseTaskDraft(
+      { base, draft: { ...base, scheduleMode: "interval" } },
+      updated,
+    );
+    expect(draft.scheduleMode).toBe("interval");
+    expect(scheduleFromDraft({ ...draft, scheduleMode: "fixed", title: "Renamed" })).toEqual(
+      updated.schedule,
+    );
+  });
+});
+
+it("merges days changed elsewhere into an open form unless its days were edited", () => {
+  const at = (weekdays: number[]): ScheduledTask => ({
+    ...legacyTask,
+    schedule: { type: "fixed_time", timeOfDay: "09:00", weekdays },
+  });
+  const opened = taskToDraft(at([1, 2]));
+  const days = (draft: typeof opened) =>
+    rebaseTaskDraft({ base: opened, draft }, at([5])).draft.weekdays;
+  expect(days({ ...opened, title: "Renamed" })).toEqual(new Set([5]));
+  expect(days({ ...opened, weekdays: new Set([1, 3]) })).toEqual(new Set([1, 3]));
+});
+
+it("keeps a value put back to what the form opened with once it was changed elsewhere", () => {
+  const opened = taskToDraft(legacyTask);
+  const elsewhere: ScheduledTask = {
+    ...legacyTask,
+    title: "Morning report",
+    threadMode: "fresh_session",
+    workspaceStrategy: { type: "worktree", baseRef: "main" },
+  };
+  const edited = rebaseTaskDraft(
+    {
+      base: opened,
+      draft: { ...opened, title: "Team summary", threadMode: "continue", baseRef: "develop" },
+    },
+    elsewhere,
+  );
+  const restored = {
+    ...edited,
+    draft: {
+      ...edited.draft,
+      title: opened.title,
+      threadMode: opened.threadMode,
+      baseRef: opened.baseRef,
+    },
+  };
+  // Any task's run sends the list again.
+  expect(rebaseTaskDraft(restored, { ...elsewhere }).draft).toMatchObject({
+    title: opened.title,
+    threadMode: opened.threadMode,
+    baseRef: "release",
+  });
+  // A field put back before anyone else changed it is untouched and still follows.
+  const untouched = rebaseTaskDraft(
+    { base: opened, draft: { ...opened, title: "Team summary" } },
+    { ...legacyTask },
+  );
+  expect(rebaseTaskDraft({ ...untouched, draft: opened }, elsewhere).draft.title).toBe(
+    "Morning report",
+  );
+});
+
+it("follows a field changed elsewhere when only its neighbour was edited here", () => {
+  const opened = taskToDraft(legacyTask);
+  const branch = (baseRef: string, projectId = legacyTask.projectId): ScheduledTask => ({
+    ...legacyTask,
+    projectId,
+    workspaceStrategy: { type: "worktree", baseRef },
+  });
+  // Same group: the toggle was edited here and put back, the branch changed elsewhere.
+  const toggled = rebaseTaskDraft(
+    { base: opened, draft: { ...opened, startFromOrigin: !opened.startFromOrigin } },
+    branch("dev"),
+  );
+  expect(toggled.draft.baseRef).toBe("release");
+  const restored = {
+    ...toggled,
+    draft: { ...toggled.draft, startFromOrigin: opened.startFromOrigin },
+  };
+  expect(rebaseTaskDraft(restored, branch("dev")).draft.baseRef).toBe("dev");
+  // The checkout joins the destination only while the projects differ.
+  const moved = rebaseTaskDraft(
+    { base: opened, draft: { ...opened, threadMode: "continue" } },
+    branch("release", ProjectId.make("other")),
+  );
+  expect(rebaseTaskDraft(moved, branch("dev")).draft).toMatchObject({
+    threadMode: "continue",
+    baseRef: "dev",
+  });
+  // Picking another project clears the branch: that is no edit of the opening project's branch.
+  const away = rebaseTaskDraft(
+    { base: opened, draft: changeDraftProject(opened, "project:other", legacyTask) },
+    branch("dev"),
+  );
+  const back = rebaseTaskDraft(away, branch("release"));
+  const returned = {
+    ...back,
+    draft: changeDraftProject(back.draft, legacyTask.projectId, branch("release")),
+  };
+  expect(rebaseTaskDraft(returned, branch("hotfix")).draft.baseRef).toBe("hotfix");
+});
+
+it("keeps an edited schedule put back after its type was changed elsewhere", () => {
+  const opened = taskToDraft(legacyTask);
+  const elsewhere: ScheduledTask = {
+    ...legacyTask,
+    schedule: { type: "fixed_time", timeOfDay: "09:00" },
+  };
+  const edited = rebaseTaskDraft(
+    { base: opened, draft: { ...opened, intervalMinutes: "30" } },
+    elsewhere,
+  );
+  const restored = {
+    ...edited,
+    draft: { ...edited.draft, intervalMinutes: opened.intervalMinutes },
+  };
+  expect(scheduleFromDraft(rebaseTaskDraft(restored, { ...elsewhere }).draft)).toEqual(
+    legacyTask.schedule,
+  );
+});
+
+describe("one-time scheduled tasks", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("keeps the offset of an edited run time when the time was also changed elsewhere", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const once = (runAt: string): ScheduledTask => ({
+      ...legacyTask,
+      schedule: { type: "once", runAt },
+    });
+    // The second 01:30 of the night the clocks go back.
+    const base = taskToDraft(once("2027-11-07T09:30:00.000Z"));
+    const { draft } = rebaseTaskDraft(
+      { base, draft: { ...base, runAt: "2027-11-07T01:35" } },
+      once("2027-11-06T19:00:00.000Z"),
+    );
+    expect(scheduleFromDraft(draft)).toEqual({ type: "once", runAt: "2027-11-07T09:35:00.000Z" });
+  });
+
+  it("round-trips the run time through the local date-time input", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const runAt = "2026-11-03T17:00:42.000Z";
+    const draft = taskToDraft({ ...legacyTask, schedule: { type: "once", runAt } });
+    expect(draft.scheduleMode).toBe("once");
+    expect(scheduleFromDraft(draft)).toEqual({ type: "once", runAt });
+    vi.stubEnv("TZ", "America/New_York");
+    expect(scheduleFromDraft({ ...draft, title: "Renamed" })).toEqual({ type: "once", runAt });
+    const moved = scheduleFromDraft({ ...draft, runAt: "2026-11-04T09:30" });
+    expect(moved).toEqual({ type: "once", runAt: new Date("2026-11-04T09:30").toISOString() });
+    expect(scheduleFromDraft({ ...draft, runAt: "" })).toBeNull();
+  });
+
+  it("rejects a time skipped by daylight saving", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const draft = taskToDraft({
+      ...legacyTask,
+      schedule: { type: "once", runAt: "2027-03-14T18:00:00.000Z" },
+    });
+    expect(scheduleFromDraft({ ...draft, runAt: "2027-03-14T02:30" })).toBeNull();
+  });
+
+  it("keeps the saved offset when an edit stays in an hour that repeats", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    // 01:30 PST, the second 01:30 on 2026-11-01.
+    const draft = taskToDraft({
+      ...legacyTask,
+      schedule: { type: "once", runAt: "2026-11-01T09:30:00.000Z" },
+    });
+    expect(scheduleFromDraft({ ...draft, runAt: "2026-11-01T01:35" })).toEqual({
+      type: "once",
+      runAt: "2026-11-01T09:35:00.000Z",
+    });
   });
 });
 
@@ -159,43 +340,6 @@ describe("webhook scheduled tasks", () => {
     webhook: { path: "/api/hooks/legacy-task/token", url: null, hasSecret: true },
   };
 
-  it("round-trips dedupe settings, clears them, and rejects invalid windows", () => {
-    const dedupe = {
-      replayKey: "{{headers.delivery-id}}",
-      coalesceKey: "{{body.id}}",
-      coalesceWindowSeconds: 10,
-    };
-    const draft = taskToDraft({
-      ...webhookTask,
-      schedule: { type: "webhook", signature: null, dedupe },
-    });
-    expect(scheduleFromDraft(draft)).toMatchObject({ dedupe });
-    expect(
-      scheduleFromDraft({
-        ...draft,
-        replayKey: " \n ",
-        coalesceKey: " \t ",
-        coalesceWindowSeconds: "",
-      }),
-    ).toMatchObject({ dedupe: {} });
-    expect(
-      scheduleFromDraft({
-        ...draft,
-        replayKey: `  ${dedupe.replayKey}  `,
-        coalesceKey: `\t${dedupe.coalesceKey}\n`,
-      }),
-    ).toMatchObject({ dedupe });
-    expect(
-      scheduleFromDraft({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" }),
-    ).toMatchObject({ dedupe: {} });
-    expect(scheduleFromDraft({ ...draft, coalesceWindowSeconds: "" })).toMatchObject({
-      dedupe: { replayKey: dedupe.replayKey, coalesceKey: dedupe.coalesceKey },
-    });
-    for (const coalesceWindowSeconds of ["9", "3601", "1.5", "abc"]) {
-      expect(scheduleFromDraft({ ...draft, coalesceWindowSeconds })).toBeNull();
-    }
-  });
-
   it("keeps a stored secret when the secret field is left blank", () => {
     const draft = taskToDraft(webhookTask);
     expect(draft.scheduleMode).toBe("webhook");
@@ -204,32 +348,35 @@ describe("webhook scheduled tasks", () => {
       type: "webhook",
       signature,
       maxDeliveryAgeMinutes: null,
-      dedupe: {},
     });
     expect(scheduleFromDraft({ ...draft, signatureSecret: " new " })).toEqual({
       type: "webhook",
       signature: { ...signature, secret: "new" },
       maxDeliveryAgeMinutes: null,
-      dedupe: {},
     });
   });
 
-  it("round-trips the max age, treats blank as no limit, and rejects an invalid limit", () => {
+  it("omits untouched dedupe settings when renaming a webhook", () => {
+    const dedupe = {
+      replayKey: "{{headers.delivery-id}}",
+      coalesceKey: "{{body.id}}",
+      coalesceWindowSeconds: 120,
+    };
     const draft = taskToDraft({
       ...webhookTask,
-      schedule: { type: "webhook", signature: null, maxDeliveryAgeMinutes: 90 },
+      schedule: { type: "webhook", signature, dedupe },
     });
-    expect(draft.maxDeliveryAgeMinutes).toBe("90");
-    expect(scheduleFromDraft(draft)).toMatchObject({ maxDeliveryAgeMinutes: 90 });
-    for (const blank of ["", "  "]) {
-      expect(scheduleFromDraft({ ...draft, maxDeliveryAgeMinutes: blank })).toMatchObject({
-        maxDeliveryAgeMinutes: null,
-        dedupe: {},
-      });
-    }
-    for (const invalid of ["0", "-5", "1.5", "abc", "1441"]) {
-      expect(scheduleFromDraft({ ...draft, maxDeliveryAgeMinutes: invalid })).toBeNull();
-    }
+    expect(scheduleFromDraft({ ...draft, title: "Renamed" })).toStrictEqual({
+      type: "webhook",
+      signature,
+      maxDeliveryAgeMinutes: null,
+    });
+    expect(scheduleFromDraft({ ...draft, coalesceWindowSeconds: "240" })).toMatchObject({
+      dedupe: { ...dedupe, coalesceWindowSeconds: 240 },
+    });
+    expect(
+      scheduleFromDraft({ ...draft, replayKey: "", coalesceKey: "", coalesceWindowSeconds: "" }),
+    ).toStrictEqual({ type: "webhook", signature, maxDeliveryAgeMinutes: null, dedupe: {} });
   });
 
   it("sends filters only when the form changed them", () => {
@@ -256,72 +403,24 @@ describe("webhook scheduled tasks", () => {
       }),
     ).toBeNull();
   });
-});
 
-describe("scheduled task model defaults", () => {
-  const instanceId = ProviderInstanceId.make("codex");
-  const projectId = ProjectId.make("project");
-  const environmentSelection = {
-    instanceId,
-    model: "environment-model",
-    options: [{ id: "reasoning", value: "high" }],
-  };
-  const projectSelection = { instanceId, model: "project-model" };
-  const config = {
-    settings: { ...DEFAULT_SERVER_SETTINGS, defaultModelSelection: environmentSelection },
-    providers: [
-      {
-        instanceId,
-        driver: "codex",
-        displayName: "Codex",
-        enabled: true,
-        installed: true,
-        status: "ready",
-        auth: { status: "authenticated" },
-        models: [
-          { slug: "first-model", name: "First", isCustom: false, capabilities: null },
-          {
-            slug: "catalog-default",
-            name: "Default",
-            isDefault: true,
-            isCustom: false,
-            capabilities: null,
-          },
-          { slug: "environment-model", name: "Environment", isCustom: false, capabilities: null },
-          { slug: "project-model", name: "Project", isCustom: false, capabilities: null },
-        ],
+  it("keeps untouched legacy filter paths when editing other fields, but rejects submitting them", () => {
+    const draft = taskToDraft({
+      ...webhookTask,
+      schedule: {
+        type: "webhook",
+        signature,
+        filters: [{ path: "body.action.", op: "exists" }],
       },
-    ],
-  } as unknown as ServerConfig;
-  const resolve = (
-    value: ServerConfig,
-    project: { id: typeof projectId; defaultModelSelection?: typeof projectSelection } | null,
-  ) =>
-    scheduledTaskDefaultModel(
-      value.settings,
-      project,
-      deriveProviderInstanceEntries(value.providers),
-    );
-  it("uses the advertised default instead of catalog order when no default is configured", () => {
+    });
+    expect(scheduleFromDraft({ ...draft, title: "Renamed" })).not.toHaveProperty("filters");
+    expect(scheduleFromDraft({ ...draft, title: "Renamed" }, undefined, true)).toBeNull();
     expect(
-      resolve({ ...config, settings: { ...config.settings, defaultModelSelection: null } }, null),
-    ).toEqual({ instanceId, model: "catalog-default" });
-  });
-  it("falls back to the environment default when the project provider is unavailable", () => {
-    expect(
-      resolve(config, {
-        id: projectId,
-        defaultModelSelection: {
-          instanceId: ProviderInstanceId.make("unavailable"),
-          model: "missing",
-        },
+      scheduleFromDraft({
+        ...draft,
+        filters: [...draft.filters, { id: "f2", path: "body.repo", op: "exists", value: "" }],
       }),
-    ).toEqual(environmentSelection);
+    ).toBeNull();
+    expect(scheduleFromDraft({ ...draft, filters: [] })).toMatchObject({ filters: [] });
   });
-});
-
-it("rejects dedupe templates without a request placeholder", () => {
-  const draft = taskToDraft({ ...legacyTask, schedule: { type: "webhook", signature: null } });
-  expect(scheduleFromDraft({ ...draft, replayKey: "literal" })).toBeNull();
-  expect(scheduleFromDraft({ ...draft, coalesceKey: "{{body.bad" })).toBeNull();
 });

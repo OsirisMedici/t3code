@@ -3,15 +3,20 @@ import {
   isAtomCommandInterrupted,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  PullRequestFilesViewedResult,
-  PullRequestRef,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  MAX_FILES_VIEWED_PRESSES,
+  type PullRequestFilesViewedResult,
+  type PullRequestRef,
+} from "@t3tools/contracts/pullRequest";
+import * as Arr from "effect/Array";
+import { getMessages, msg } from "gt-react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { pullRequestEnvironment } from "~/state/pullRequests";
+import {
+  pullRequestEnvironment,
+  subscribePullRequestFilesViewedAnswers,
+} from "~/state/pullRequests";
 
 import { toastManager } from "../ui/toast";
 import {
@@ -20,6 +25,7 @@ import {
   toFileViewedBatch,
   toFileViewedStates,
   type FileViewedOverlay,
+  type FileViewedPress,
 } from "./pullRequestFilesViewed.logic";
 
 export interface FilesViewedTarget {
@@ -27,11 +33,15 @@ export interface FilesViewedTarget {
   readonly reference: PullRequestRef;
 }
 
-type FilesViewedBatch = ReadonlyArray<{ readonly path: string; readonly viewed: boolean }>;
+type FilesViewedBatch = ReadonlyArray<{
+  readonly path: string;
+  readonly viewed: boolean;
+  readonly revision?: string;
+}>;
 
 export interface FilesViewedStoreDeps {
   readonly flushDelayMs: number;
-  /** Calls `onAnswer` with the host's current answer at once, then with every later one. */
+  /** Calls `onAnswer` only after completed server reads, excluding persisted values. */
   readonly subscribeAnswers: (
     target: FilesViewedTarget,
     onAnswer: (answer: PullRequestFilesViewedResult | null) => void,
@@ -48,7 +58,8 @@ export interface FilesViewedScopeHandle {
   /** Holds the scope open while subscribed; the last reader to leave sends its last presses. */
   readonly subscribe: (listener: () => void) => () => void;
   readonly getSnapshot: () => FileViewedOverlay;
-  readonly setViewed: (path: string, viewed: boolean) => void;
+  /** `revision` is the file's version in the diff the press was made on, when it names one. */
+  readonly setViewed: (path: string, viewed: boolean, revision?: string) => void;
 }
 
 const NO_OVERLAY: FileViewedOverlay = new Map();
@@ -58,17 +69,12 @@ interface FilesViewedScope {
   readonly listeners: Set<() => void>;
   readonly unsubscribeAnswers: () => void;
   overlay: FileViewedOverlay;
-  queued: Map<string, boolean>;
+  readonly queued: Map<string, FileViewedPress>;
   readonly sentBy: Map<string, number>;
   requests: number;
   timer: ReturnType<typeof setTimeout> | null;
-  answer: PullRequestFilesViewedResult | null;
-  /**
-   * The host's answer as it stood when a completed write was acknowledged, per path. The first
-   * answer that differs from it is the first read that could have seen the write, which is what
-   * retires the press rather than the host happening to agree with it.
-   */
-  readonly answeredFrom: Map<string, PullRequestFilesViewedResult | null>;
+  // Completed reads retire acknowledged presses even when equal data is structurally shared.
+  readonly answeredFrom: Set<string>;
 }
 
 /**
@@ -89,54 +95,62 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
   const isLive = (key: string, scope: FilesViewedScope) => scopes.get(key) === scope;
 
   const settle = (scope: FilesViewedScope, answer: PullRequestFilesViewedResult | null) => {
-    if (answer === scope.answer) return;
-    scope.answer = answer;
+    if (answer === null) return;
     const pending = new Set([...scope.queued.keys(), ...scope.sentBy.keys()]);
+    const states = toFileViewedStates(answer);
     const answered = new Set<string>();
-    for (const [path, from] of scope.answeredFrom) {
-      if (pending.has(path) || from === answer) continue;
+    for (const path of scope.answeredFrom) {
+      if (pending.has(path)) continue;
+      // Reads stop at a row limit that writes do not have: a saved mark can be missing from one.
+      if (answer.truncated && scope.overlay.get(path) && !states?.has(path)) continue;
       answered.add(path);
       scope.answeredFrom.delete(path);
     }
-    publish(
-      scope,
-      settleFileViewedOverlay(scope.overlay, toFileViewedStates(answer), pending, answered),
-    );
+    publish(scope, settleFileViewedOverlay(scope.overlay, states, pending, answered));
   };
 
   const flush = (key: string, scope: FilesViewedScope) => {
     scope.timer = null;
-    const batch = toFileViewedBatch(scope.queued);
-    if (batch.length === 0) return;
-    scope.queued = new Map();
+    const files = toFileViewedBatch(scope.queued);
+    if (files.length === 0) return;
+    scope.queued.clear();
     const request = ++scope.requests;
-    for (const file of batch) scope.sentBy.set(file.path, request);
-    void deps.send(scope.target, batch).then((result) => {
-      const mine = batch
-        .map((file) => file.path)
-        .filter((path) => scope.sentBy.get(path) === request);
-      for (const path of mine) scope.sentBy.delete(path);
-      if (!isLive(key, scope)) {
-        // The overlay this press stood in is gone, but the cached answer still predates the
-        // write, and a reader coming back to this change request would be shown that.
-        if (result._tag === "Success" || !isAtomCommandInterrupted(result)) {
-          deps.refresh(scope.target);
-        }
+    for (const file of files) scope.sentBy.set(file.path, request);
+
+    let needsRefresh = false;
+    let reported = false;
+    const writes = Arr.chunksOf(files, MAX_FILES_VIEWED_PRESSES).map(async (batch) => {
+      const result = await deps.send(scope.target, batch);
+      // A returning reader still needs a fresh answer even after the overlay is gone.
+      if (result._tag === "Success" || !isLive(key, scope)) {
+        needsRefresh ||= !isAtomCommandInterrupted(result);
         return;
       }
-      if (result._tag === "Failure") {
-        const owned = new Set(mine.filter((path) => !scope.queued.has(path)));
-        publish(scope, revertFileViewedOverlay(scope.overlay, batch, owned));
-        if (owned.size > 0 && !isAtomCommandInterrupted(result)) {
-          deps.reportFailure();
-          deps.refresh(scope.target);
-        }
-        return;
+      const owned = new Set<string>();
+      for (const { path } of batch) {
+        if (scope.sentBy.get(path) !== request) continue;
+        scope.sentBy.delete(path);
+        if (!scope.queued.has(path)) owned.add(path);
       }
-      // Answered for from the next read on, whatever it says. A push landing between the write
-      // and that read comes back as `dismissed`, and the press must not stand over it.
-      for (const path of mine) scope.answeredFrom.set(path, scope.answer);
-      deps.refresh(scope.target);
+      if (owned.size === 0) return;
+      publish(scope, revertFileViewedOverlay(scope.overlay, batch, owned));
+      if (!reported && !isAtomCommandInterrupted(result)) {
+        reported = true;
+        needsRefresh = true;
+        deps.reportFailure();
+      }
+    });
+
+    // Keep successes pending through intervening reads until the whole range can be refreshed.
+    // The next read then wins whatever it says: a push landing before it comes back as
+    // `dismissed`, and the press must not stand over that.
+    void Promise.all(writes).then(() => {
+      for (const { path } of files) {
+        if (scope.sentBy.get(path) !== request) continue;
+        scope.sentBy.delete(path);
+        if (!scope.queued.has(path)) scope.answeredFrom.add(path);
+      }
+      if (needsRefresh) deps.refresh(scope.target);
     });
   };
 
@@ -154,10 +168,8 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
     if (scope === undefined) {
       const listeners = new Set<() => void>();
       let created: FilesViewedScope | undefined;
-      let initial: PullRequestFilesViewedResult | null = null;
       const unsubscribeAnswers = deps.subscribeAnswers(target, (answer) => {
-        if (created === undefined) initial = answer;
-        else settle(created, answer);
+        if (created !== undefined) settle(created, answer);
       });
       created = {
         target,
@@ -168,8 +180,7 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
         sentBy: new Map(),
         requests: 0,
         timer: null,
-        answer: initial,
-        answeredFrom: new Map(),
+        answeredFrom: new Set(),
       };
       scope = created;
       scopes.set(key, scope);
@@ -203,10 +214,10 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
       const handle: FilesViewedScopeHandle = {
         subscribe: (listener) => acquire(key, owned, handle, listener),
         getSnapshot: () => scopes.get(key)?.overlay ?? NO_OVERLAY,
-        setViewed: (path, viewed) => {
+        setViewed: (path, viewed, revision) => {
           const scope = scopes.get(key);
           if (scope === undefined) return;
-          scope.queued.set(path, viewed);
+          scope.queued.set(path, { viewed, revision });
           publish(scope, new Map(scope.overlay).set(path, viewed));
           if (scope.timer !== null) clearTimeout(scope.timer);
           scope.timer = setTimeout(() => flush(key, scope), deps.flushDelayMs);
@@ -234,12 +245,8 @@ const filesViewedAtom = ({ environmentId, reference }: FilesViewedTarget) =>
 
 const filesViewedStore = createFilesViewedStore({
   flushDelayMs: 400,
-  subscribeAnswers: (target, onAnswer) =>
-    appAtomRegistry.subscribe(
-      filesViewedAtom(target),
-      (result) => onAnswer(AsyncResult.getOrElse(result, () => null)),
-      { immediate: true },
-    ),
+  subscribeAnswers: ({ environmentId, reference }, onAnswer) =>
+    subscribePullRequestFilesViewedAnswers({ environmentId, input: reference }, onAnswer),
   send: ({ environmentId, reference }, files) =>
     runAtomCommand(
       appAtomRegistry,
@@ -248,7 +255,10 @@ const filesViewedStore = createFilesViewedStore({
       { reportFailure: false },
     ),
   refresh: (target) => appAtomRegistry.refresh(filesViewedAtom(target)),
-  reportFailure: () => toastManager.add({ type: "error", title: "Could not update viewed files" }),
+  reportFailure: () =>
+    void getMessages().then((m) =>
+      toastManager.add({ type: "error", title: m(msg("Could not update viewed files")) }),
+    ),
 });
 
 export function filesViewedScope(target: FilesViewedTarget): FilesViewedScopeHandle {

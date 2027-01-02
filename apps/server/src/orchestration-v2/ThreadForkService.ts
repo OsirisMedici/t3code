@@ -1,5 +1,5 @@
+import { ContextTransferId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  ContextTransferId,
   OrchestrationV2Actor,
   OrchestrationV2AppThread,
   OrchestrationV2ContextSourcePoint,
@@ -9,8 +9,9 @@ import {
   OrchestrationV2ProviderTurnTokenUsage,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
-  ThreadId,
-} from "@t3tools/contracts";
+  sideChatContextThreadId,
+  ThreadGroup,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -51,13 +52,17 @@ export function forkableSourceRunStatusError(
 export interface ThreadForkServiceV2Shape {
   readonly plan: (input: {
     readonly sourceProjection: Pick<OrchestrationV2ThreadProjection, "thread">;
-    readonly sourceRun: OrchestrationV2Run;
+    /** Null only for a side chat whose parent has no stable run yet. */
+    readonly sourceRun: OrchestrationV2Run | null;
     readonly sourceProviderThread: OrchestrationV2ProviderThread | undefined;
     readonly sourceTokenUsage?: OrchestrationV2ProviderTurnTokenUsage | undefined;
     readonly canonicalSourcePoint: OrchestrationV2ContextSourcePoint;
     readonly transferId: ContextTransferId;
     readonly targetThreadId: ThreadId;
     readonly title?: string;
+    readonly sideChat?: boolean;
+    /** The group the fork joins: its source's, or one made for both. Not for a side chat. */
+    readonly group?: ThreadGroup;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly createdAt: DateTime.Utc;
@@ -73,43 +78,102 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
   ThreadForkServiceV2,
   ThreadForkServiceV2.of({
     plan: Effect.fn("ThreadForkService.plan")(function* (input) {
-      if (!isForkableSourceRunStatus(input.sourceRun.status)) {
+      const { sourceRun } = input;
+      const sourceLineage = input.sourceProjection.thread.lineage;
+      // A task a linked environment delegated here is a subagent of a remote thread.
+      if (
+        input.sideChat &&
+        (sourceLineage.sideChat ||
+          sourceLineage.relationshipToParent === "subagent" ||
+          input.sourceProjection.thread.delegatedFrom !== undefined)
+      ) {
         return yield* new ThreadForkPlanError({
           sourceThreadId: input.sourceProjection.thread.id,
           targetThreadId: input.targetThreadId,
-          cause: forkableSourceRunStatusError(input.sourceRun),
+          cause: sourceLineage.sideChat
+            ? "A side chat cannot start another side chat."
+            : "A subagent cannot start a side chat.",
         });
       }
+      if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
+        return yield* new ThreadForkPlanError({
+          sourceThreadId: input.sourceProjection.thread.id,
+          targetThreadId: input.targetThreadId,
+          cause: forkableSourceRunStatusError(sourceRun),
+        });
+      }
+      // The remote parent delegated the source thread, and an agent launched it, not its forks.
+      // Nor is a fork a step of the run its source was one of, or part of its move.
+      const {
+        delegatedFrom: _delegatedFrom,
+        launchedFrom: _launchedFrom,
+        workflowRun: _workflowRun,
+        handoff: _handoff,
+        movedFrom: _movedFrom,
+        settleOnMerge: _settleOnMerge,
+        movedSubagentBranches: _movedSubagentBranches,
+        // The source's rewind is not the fork's to wait on.
+        rollbackRequestId: _rollbackRequestId,
+        // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
+        group: _group,
+        // The threads a captain runs stay with it, and a fork starts by talking normally.
+        captain,
+        takenOver: _takenOver,
+        captainReleasedAt: _captainReleasedAt,
+        linkedThreads: _linkedThreads,
+        ...inherited
+      } = input.sourceProjection.thread;
+      const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
       const targetThread: OrchestrationV2AppThread = {
-        ...input.sourceProjection.thread,
-        // PR context follows the conversation; watching remains the source thread's responsibility.
+        ...inherited,
+        ...(input.group === undefined ? {} : { group: input.group }),
+        ...(captain ? { captainEndedAt: DateTime.formatIso(input.createdAt) } : {}),
+        // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
-          ({ watch: _watch, ...link }) => link,
+          ({ watch: _watch, endedWatch: _endedWatch, reviewTarget: _reviewTarget, ...link }) =>
+            link,
         ),
         createdBy: input.createdBy,
         creationSource: input.creationSource,
         id: input.targetThreadId,
         title: input.title ?? `${input.sourceProjection.thread.title} fork`,
+        // The source's title job and rename stay with the source thread. An agent's title is a
+        // chosen name; the one a client sends is a stand-in ("X fork") the first message replaces.
+        titleRegeneration: null,
+        lastTitleRegeneration: null,
+        titleRenamed: input.createdBy === "agent" && input.title !== undefined,
         activeProviderThreadId: null,
         lineage: {
           parentThreadId: input.sourceProjection.thread.id,
           relationshipToParent: "fork",
-          rootThreadId: input.sourceProjection.thread.lineage.rootThreadId,
+          rootThreadId: sourceLineage.rootThreadId,
+          ...(contextThreadId === null ? {} : { sideChatContextThreadId: contextThreadId }),
+          ...(input.sideChat ? { sideChat: true } : {}),
         },
-        forkedFrom: {
-          type: "run",
-          threadId: input.sourceProjection.thread.id,
-          runId: input.sourceRun.id,
-        },
+        forkedFrom:
+          sourceRun === null
+            ? null
+            : { type: "run", threadId: input.sourceProjection.thread.id, runId: sourceRun.id },
         createdAt: input.createdAt,
         updatedAt: input.createdAt,
         archivedAt: null,
         settledOverride: null,
         settledAt: null,
+        unsettledAt: null,
         snoozedUntil: null,
         snoozedAt: null,
+        lastSnoozeWakeAt: null,
+        limitRecovery: null,
+        rollbackFailure: null,
+        rollbackUnrestored: null,
+        pinnedAt: null,
+        pinOrderKey: null,
+        activeOrderKey: null,
+        activeOrderAt: null,
+        autoSettleDisabledAt: null,
         // A guest link belongs to the thread it was made for.
         guestShare: null,
+        lastResultAt: null,
         lastVisitedAt: null,
         // A fork is a new thread; it does not inherit how often the source was opened.
         opens: null,
@@ -122,10 +186,11 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         targetThreadId: input.targetThreadId,
         sourcePoint: input.canonicalSourcePoint,
         basePoint: null,
-        sourceProviderInstanceId: input.sourceRun.providerInstanceId,
+        sourceProviderInstanceId:
+          sourceRun?.providerInstanceId ?? input.sourceProjection.thread.providerInstanceId,
         // Only native forks retain this context; portable handoffs rebuild it.
         sourceTokenUsage:
-          (input.sourceRun.status === "completed" || input.sourceRun.status === "waiting") &&
+          (sourceRun?.status === "completed" || sourceRun?.status === "waiting") &&
           input.sourceProviderThread?.nativeThreadRef?.strength === "strong"
             ? input.sourceTokenUsage
             : undefined,

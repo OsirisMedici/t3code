@@ -1,4 +1,5 @@
 import { type PointerEvent, useState } from "react";
+import { isPressMove } from "~/lib/pressPointer";
 
 export interface ResizeBounds {
   readonly min: number;
@@ -8,9 +9,11 @@ export interface ResizeBounds {
 interface ResizeSession {
   width: number;
   edge: "left" | "right";
-  /** Pointer widths are clamped to these before `resize` sees them. */
+  /** The first `resize` argument is clamped; the second retains pointer intent. */
   bounds: ResizeBounds;
-  resize: (width: number) => number;
+  resize: (width: number, rawWidth: number) => number;
+  /** Asked after the last pointer position is applied; without it an interrupted drag commits. */
+  cancelOnInterrupt?: () => boolean;
   finish: (width: number, moved: boolean) => void;
   cleanup?: (committed: boolean) => void;
 }
@@ -23,12 +26,12 @@ interface ActiveDrag<T extends HTMLElement> {
   session: ResizeSession;
   target: T;
   pointerId: number;
+  pointerType: string;
   startX: number;
   pendingX: number;
   width: number;
   moved: boolean;
   frame: number | null;
-  onBlur: () => void;
 }
 
 function createResizeDrag<T extends HTMLElement>() {
@@ -39,16 +42,17 @@ function createResizeDrag<T extends HTMLElement>() {
     if (!active) return;
     const delta = (active.pendingX - active.startX) * (active.session.edge === "left" ? -1 : 1);
     if (Math.abs(delta) > 2) active.moved = true;
-    active.width = active.session.resize(
-      clampToBounds(active.session.width + delta, active.session.bounds),
-    );
+    const rawWidth = active.session.width + delta;
+    active.width = active.session.resize(clampToBounds(rawWidth, active.session.bounds), rawWidth);
   };
 
   const finish = (commit: boolean) => {
     const active = drag;
     if (!active) return;
     if (active.frame !== null) cancelAnimationFrame(active.frame);
-    window.removeEventListener("blur", active.onBlur);
+    // The handle's own window: a thread pop-out is another one.
+    const doc = active.target.ownerDocument;
+    doc.defaultView?.removeEventListener("blur", interrupt);
     if (commit) flush();
     // Release can synchronously dispatch lostpointercapture.
     drag = null;
@@ -57,18 +61,27 @@ function createResizeDrag<T extends HTMLElement>() {
         active.target.releasePointerCapture(active.pointerId);
       }
     } catch {}
-    document.body.style.removeProperty("cursor");
-    document.body.style.removeProperty("user-select");
+    doc.body.style.removeProperty("cursor");
+    doc.body.style.removeProperty("user-select");
     active.session.cleanup?.(commit);
     if (commit) active.session.finish(active.width, active.moved);
+  };
+
+  const interrupt = () => {
+    flush();
+    finish(!drag?.session.cancelOnInterrupt?.());
   };
 
   const end = (event: PointerEvent<T>, usePosition: boolean) => {
     const active = drag;
     if (!active || active.pointerId !== event.pointerId) return;
     event.preventDefault();
-    if (usePosition) active.pendingX = event.clientX;
-    finish(true);
+    if (usePosition) {
+      active.pendingX = event.clientX;
+      finish(true);
+    } else {
+      interrupt();
+    }
   };
 
   return {
@@ -91,26 +104,25 @@ function createResizeDrag<T extends HTMLElement>() {
       }
       event.preventDefault();
       event.stopPropagation();
-      // Leaving the window mid-drag commits where the pointer was.
-      const onBlur = () => finish(true);
-      window.addEventListener("blur", onBlur);
+      const doc = event.currentTarget.ownerDocument;
+      doc.defaultView?.addEventListener("blur", interrupt);
       drag = {
         session,
         target: event.currentTarget,
         pointerId: event.pointerId,
+        pointerType: event.pointerType,
         startX: event.clientX,
         pendingX: event.clientX,
         width: session.width,
         moved: false,
         frame: null,
-        onBlur,
       };
-      document.body.style.cursor = "col-resize";
-      document.body.style.userSelect = "none";
+      doc.body.style.cursor = "col-resize";
+      doc.body.style.userSelect = "none";
     },
     onPointerMove(event: PointerEvent<T>) {
       const active = drag;
-      if (!active || active.pointerId !== event.pointerId) return;
+      if (!active || !isPressMove(active, event)) return;
       event.preventDefault();
       active.pendingX = event.clientX;
       if (Math.abs(event.clientX - active.startX) > 2) active.moved = true;
