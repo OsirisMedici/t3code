@@ -109,3 +109,11 @@ Correct outdated guidance in place. Most changes need no new docs.
 
 - Keep `docs/internals/` for durable decisions, cross-component constraints and traps the code can't explain. Link to source. Skip field lists, control flow, file catalogs and PR summaries. Comment only on a constraint the code cannot show (1–4 lines).
 - `docs/user/` helps users accomplish tasks. Maintainer runbooks belong in `docs/operations/`. Track work in issues or project items. Keep plans, research and scratch files outside the worktree.
+
+## Fork Verifier Rule
+
+- Run `bun run verify` and require exit `0` before building a Nightly Mac app or pushing a custom fork change.
+- Never rely on AI self-ratings as proof; report exact command output and timings.
+- Put regression tests for custom fork fixes in `*.fork.test.ts` beside the changed module so `bun run verify` runs them automatically.
+- Use `bun run verify:bench --save <file>` and `--compare <file>` to prove before/after ms numbers on browser, cursor, or UI speed changes.
+- Keep fork verification isolated (`scripts/verify*`, `*.fork.test.ts`) so upstream rebases stay clean.
