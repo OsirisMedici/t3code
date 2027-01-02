@@ -116,6 +116,7 @@ describe("ElectronWindow", () => {
       let answerClose: (() => void) | undefined;
       const main = {
         isDestroyed: () => false,
+        on: vi.fn(),
         once: (_event: "closed", listener: () => void) => {
           answerClose = listener;
         },

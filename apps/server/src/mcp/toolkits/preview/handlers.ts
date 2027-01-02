@@ -21,6 +21,7 @@ import {
   type PreviewAutomationSetColorSchemeResult,
   type PreviewAutomationSnapshot,
   type PreviewAutomationSnapshotMetadata,
+  type PreviewAutomationSnapshotPixels,
   type PreviewAutomationSnapshotText,
   type PreviewAutomationStatus,
   PreviewAutomationWaitForInput,
@@ -101,10 +102,10 @@ const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
       ? (result as { tabId?: PreviewTabId }).tabId
       : undefined) ?? targetTabId;
   const page = yield* broker
-    .invoke<PreviewAutomationStatus>({
+    .invoke<Pick<PreviewAutomationStatus, "url">>({
       scope,
       operation: "status",
-      input: {},
+      input: { urlOnly: true },
       timeoutMs: 500,
       updateCurrentTab: false,
       ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
@@ -312,11 +313,15 @@ const handlers = {
     const { includeImage, save, ...operationInput } = input ?? {};
     // The saved file is for people, so it keeps the resolution the agent's image is capped below.
     return invokeTargeted<
-      PreviewAutomationSnapshot | PreviewAutomationSnapshotMetadata | PreviewAutomationSnapshotText
+      | PreviewAutomationSnapshot
+      | PreviewAutomationSnapshotMetadata
+      | PreviewAutomationSnapshotPixels
+      | PreviewAutomationSnapshotText
     >("snapshot", {
       ...operationInput,
       ...(save === true ? { fullScreenshot: true } : {}),
       ...(includeImage === true || save === true ? {} : { pixelsRequired: false }),
+      ...(save === true && includeImage !== true ? { pageDetailsRequired: false } : {}),
     });
   }),
   preview_act: McpToolAccess.actsAsCaller(({ action, returnChanges, ...input }) =>

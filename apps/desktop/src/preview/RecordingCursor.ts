@@ -1,5 +1,6 @@
 import type { DesktopPreviewRecordingInput } from "@t3tools/contracts/ipc";
 import { mountAgentCursor, type AgentCursorFrame } from "@t3tools/shared/agentCursorDom";
+import { webFrame } from "electron";
 
 import {
   DEFAULT_RECORDING_INPUT_OPTIONS,
@@ -22,9 +23,11 @@ export function installRecordingCursor(
   options: RecordingInputOptions = DEFAULT_RECORDING_INPUT_OPTIONS,
   emit: (input: DesktopPreviewRecordingInput) => void = () => {},
 ) {
-  const style = document.createElement("style");
-  style.textContent =
-    "html, html * { cursor: none !important; } [data-t3code-recording-cursor]::backdrop, [data-t3code-recording-agent-cursor]::backdrop { display: none !important; }";
+  // The page's CSP can block a <style> element, and the page can overwrite adoptedStyleSheets.
+  // insertCSS sorts before the page's sheets, so :root outranks its `button { cursor: … !important }`.
+  const cssKey = webFrame.insertCSS(
+    ":root, :root * { cursor: none !important; } [data-t3code-recording-cursor]::backdrop, [data-t3code-recording-agent-cursor]::backdrop { display: none !important; }",
+  );
   const cursor = document.createElement("div");
   cursor.setAttribute("aria-hidden", "true");
   cursor.setAttribute("data-t3code-recording-cursor", "");
@@ -60,7 +63,7 @@ export function installRecordingCursor(
   const setAccent = (primary: string) => agentCursor.style.setProperty("--primary", primary);
   setAccent("oklch(0.488 0.217 264)");
   const agentHandle = mountAgentCursor(agentCursor);
-  document.documentElement.append(style, cursor, agentCursor);
+  document.documentElement.append(cursor, agentCursor);
   const cursors = [cursor, agentCursor];
   const raise = () => {
     for (const element of cursors) {
@@ -244,7 +247,7 @@ export function installRecordingCursor(
       agentHandle.dispose();
       cursor.remove();
       agentCursor.remove();
-      style.remove();
+      webFrame.removeInsertedCSS(cssKey);
     },
   };
 }

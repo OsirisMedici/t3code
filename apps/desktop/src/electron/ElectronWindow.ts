@@ -199,15 +199,18 @@ export const make = Effect.gen(function* () {
     return Option.fromNullishOr(recent);
   });
 
-  // `destroy()` skips `beforeunload`, where the page saves pending drafts.
-  const closeMain = Effect.gen(function* () {
-    const main = yield* liveMain;
-    if (Option.isNone(main)) return;
-    yield* Effect.callback<void>((resume) => {
-      main.value.once("closed", () => resume(Effect.void));
-      main.value.close();
-    }).pipe(Effect.timeoutOption(MAIN_WINDOW_CLOSE_TIMEOUT));
-  });
+  // `destroy()` skips `beforeunload`, where each page saves pending drafts.
+  const closeAppWindows = Effect.suspend(() =>
+    Effect.forEach(
+      [...appWindows].filter((window) => !window.isDestroyed()),
+      (window) =>
+        Effect.callback<void>((resume) => {
+          window.once("closed", () => resume(Effect.void));
+          window.close();
+        }),
+      { concurrency: "unbounded", discard: true },
+    ).pipe(Effect.timeoutOption(MAIN_WINDOW_CLOSE_TIMEOUT)),
+  );
 
   const currentMainOrFirst = Effect.gen(function* () {
     const main = yield* liveMain;
@@ -373,7 +376,7 @@ export const make = Effect.gen(function* () {
         }
       }),
     destroyAll: Effect.gen(function* () {
-      const closed = yield* Effect.exit(closeMain);
+      const closed = yield* Effect.exit(closeAppWindows);
       let firstFailure: Cause.Cause<never> | undefined = Exit.isFailure(closed)
         ? closed.cause
         : undefined;

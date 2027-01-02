@@ -44,6 +44,7 @@ const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home
 const MATH_SELECTOR = "[data-markdown-math]";
 
 const roots = new Map<string, HTMLElement>();
+let registry: HighlightRegistry | undefined;
 let highlights: {
   readonly block: Highlight;
   readonly word: Highlight;
@@ -204,14 +205,11 @@ export function readAloudHighlightRoot(id: string) {
       // Thread find paints over read aloud where they overlap.
       highlights.block.priority = -2;
       highlights.word.priority = -1;
-      CSS.highlights.set(BLOCK_HIGHLIGHT, highlights.block);
-      CSS.highlights.set(WORD_HIGHLIGHT, highlights.word);
-      CSS.highlights.set(HOVER_HIGHLIGHT, highlights.hover);
       readAloudController.subscribeHighlight(paint);
       readAloudController.subscribe(markReading);
-      markReading();
     }
     roots.set(id, element);
+    if (readAloudController.isReading(id)) markReading();
     paint();
     return () => {
       if (roots.get(id) === element) {
@@ -254,10 +252,20 @@ function formulaAt(root: HTMLElement, start: number, end: number) {
 
 /** The hover underline shows as soon as a reply is being read, before its first word is spoken. */
 function markReading() {
-  const { status } = readAloudController.getSnapshot();
-  const active = status !== "idle" && status !== "error";
-  if (!active) pendingRevealId = null;
-  document.documentElement.toggleAttribute(HIGHLIGHT_MARKER, active);
+  const { id, status } = readAloudController.getSnapshot();
+  const reading = status !== "idle" && status !== "error";
+  if (!reading) pendingRevealId = null;
+  // Pop-outs mirror the main document's root attributes, but each window paints its own registry.
+  document.documentElement.toggleAttribute(HIGHLIGHT_MARKER, reading);
+  const next = reading && id ? roots.get(id)?.ownerDocument.defaultView?.CSS.highlights : undefined;
+  if (!highlights || next === registry) return;
+  registry?.delete(BLOCK_HIGHLIGHT);
+  registry?.delete(WORD_HIGHLIGHT);
+  registry?.delete(HOVER_HIGHLIGHT);
+  registry = next;
+  registry?.set(BLOCK_HIGHLIGHT, highlights.block);
+  registry?.set(WORD_HIGHLIGHT, highlights.word);
+  registry?.set(HOVER_HIGHLIGHT, highlights.hover);
 }
 
 function paint() {
