@@ -1,12 +1,22 @@
-import { groupBy } from "effect/Array";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2Subagent,
-  OrchestrationV2SubagentWorkflow,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
-import { isOrchestrationV2WorkActive, isProviderNativeSubagentThread } from "@t3tools/contracts";
+import type { NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import {
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2SubagentWorkflow,
+  type OrchestrationV2TurnItem,
+  isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  subagentChildKey,
+  type WorkflowAgentCounts,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import { graphemeCutIndex } from "@t3tools/shared/String";
+import { mSource, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 export type RuntimeSubagentStatus =
   | "pending"
@@ -66,6 +76,8 @@ export interface RuntimeSubagent {
   readonly phaseIndex: number | null;
   readonly phaseTitle: string | null;
   readonly attempt: number | null;
+  /** A resumed workflow run reused this member's recorded answer; it did not run again. */
+  readonly cached?: boolean | undefined;
   readonly workflowName: string | null;
   readonly phases: ReadonlyArray<SubagentWorkflowPhase>;
   readonly runHandles: SubagentRunHandles | null;
@@ -96,6 +108,97 @@ export function isLiveSubagentTurnItem(item: OrchestrationV2TurnItem): boolean {
   return item.type === "subagent" && isOrchestrationV2WorkActive(item.status);
 }
 
+/** The workflows whose agent counts differ, so timelines rebuild only from where those launched. */
+export function changedWorkflowAgents(
+  previous: WorkflowAgentCounts | undefined,
+  next: WorkflowAgentCounts | undefined,
+): ReadonlySet<string> {
+  const changed = new Set<string>();
+  if (previous === next) return changed;
+  for (const [id, count] of next ?? []) {
+    const before = previous?.get(id);
+    if (before?.live !== count.live || before.total !== count.total) changed.add(id);
+  }
+  for (const id of previous?.keys() ?? []) if (!next?.has(id)) changed.add(id);
+  return changed;
+}
+
+export function countLiveSubagentTurnItems(
+  items: Iterable<OrchestrationV2TurnItem>,
+  workflowAgents?: WorkflowAgentCounts,
+): number {
+  return countSubagentTurnItems(items, "live", workflowAgents);
+}
+
+/** Follow-ups to one child thread count once. A finished task must not hide a live follow-up. */
+export function countSubagentTurnItems(
+  items: Iterable<OrchestrationV2TurnItem>,
+  scope: "live" | "total",
+  workflowAgents?: WorkflowAgentCounts,
+): number {
+  let count = 0;
+  let childThreads: Set<string> | undefined;
+  for (const item of items) {
+    if (item.type !== "subagent") continue;
+    if (scope === "live" && !isOrchestrationV2WorkActive(item.status)) continue;
+    const key = subagentChildKey(item);
+    if (key !== null) {
+      childThreads ??= new Set<string>();
+      if (childThreads.has(key)) continue;
+      childThreads.add(key);
+    }
+    count += workflowAgents?.get(item.subagentId)?.[scope] ?? 1;
+  }
+  return count;
+}
+
+/** A child can finish after another prompt. Only join a wake to a known launching turn. */
+export function createSubagentWakeMatcher() {
+  const tasks = new Map<NodeId, RunId>();
+  const threads = new Map<ThreadId, RunId>();
+  return {
+    record(item: OrchestrationV2TurnItem, runId: RunId) {
+      if (item.type !== "subagent") return;
+      tasks.set(item.subagentId, runId);
+      if (item.childThreadId != null) threads.set(item.childThreadId, runId);
+    },
+    matches(item: OrchestrationV2TurnItem | undefined, runId: RunId) {
+      if (
+        item?.type !== "notification" ||
+        item.outcome === "updated" ||
+        item.outcome === "unknown"
+      ) {
+        return false;
+      }
+      const { source } = item;
+      if (source.kind === "delegated_task") {
+        return source.taskIds.length > 0 && source.taskIds.every((id) => tasks.get(id) === runId);
+      }
+      return (
+        source.kind === "subagent" &&
+        (item.sourceRunId ?? (source.childThreadId && threads.get(source.childThreadId))) === runId
+      );
+    },
+  };
+}
+
+/** A pull request or monitor update. It names no launching turn, so it continues the one above. */
+export function isMonitorWake(item: OrchestrationV2TurnItem | undefined): boolean {
+  return item?.type === "notification" && item.source.kind === "monitor";
+}
+
+export function waitingOnSubagentsLabel(count: number, resolve: M = mSource): string {
+  return resolve(
+    msg`${plural(
+      { count },
+      {
+        "=1": "Waiting on a subagent",
+        other: part`Waiting on ${{ count }} subagents`,
+      },
+    )}`,
+  );
+}
+
 export interface SubagentWorkflowGroup {
   readonly workflow: RuntimeSubagent;
   readonly phases: ReadonlyArray<{
@@ -121,6 +224,13 @@ function workflowUsage(source: {
   };
 }
 
+/** Shown in place of a duration: a member whose answer a resumed run reused never ran in it. */
+export function workflowMemberCachedLabel(resolve: M = mSource): string {
+  return resolve(
+    msg({ context: "workflow agent whose answer was reused from an earlier run" })`Cached`,
+  );
+}
+
 function isoFromEpochMillis(value: number | undefined): string | null {
   return value === undefined ? null : DateTime.formatIso(DateTime.makeUnsafe(value));
 }
@@ -136,7 +246,9 @@ function workflowMembersToRuntime(
         ? coordinator.status
         : agent.state === "queued"
           ? "pending"
-          : agent.state;
+          : agent.stopped === true
+            ? "cancelled"
+            : agent.state;
     const failed = status === "failed";
     const startedAt = isoFromEpochMillis(agent.startedAt);
     const completedAt = isTerminalSubagentStatus(status)
@@ -164,6 +276,7 @@ function workflowMembersToRuntime(
       phaseIndex: agent.phaseIndex ?? null,
       phaseTitle: agent.phaseTitle ?? null,
       attempt: agent.attempt ?? null,
+      ...(agent.cached === true ? { cached: true } : {}),
       phases: [],
       childThreadId: agent.childThreadId ?? null,
       recentActivity: [],
@@ -173,6 +286,32 @@ function workflowMembersToRuntime(
       updatedAt: completedAt ?? startedAt ?? coordinator.firstSeenAt,
     } satisfies RuntimeSubagent;
   });
+}
+
+export function promptTitle(prompt: string): string {
+  if (prompt.length <= 80) return prompt;
+  // The limit counts UTF-16 units, so find the last code point that fits.
+  const characters = Array.from(prompt.slice(0, 79));
+  let end = 0;
+  for (let units = 0; units + characters[end]!.length <= 77; end++) {
+    units += characters[end]!.length;
+  }
+  return `${characters.slice(0, graphemeCutIndex(characters, end)).join("")}...`;
+}
+
+export function workflowMemberModelSelection(
+  member: Pick<RuntimeSubagent, "model" | "effort" | "speed">,
+  instanceId: ModelSelection["instanceId"],
+): ModelSelection | undefined {
+  if (!member.model) return undefined;
+  return {
+    instanceId,
+    model: member.model,
+    options: [
+      ...(member.effort ? [{ id: "effort", value: member.effort }] : []),
+      ...(member.speed ? [{ id: "fastMode", value: member.speed === "fast" }] : []),
+    ],
+  };
 }
 
 export function projectedSubagentsToRuntime(
@@ -200,9 +339,7 @@ export function projectedSubagentsToRuntime(
     const coordinator = {
       id: subagent.id,
       kind: workflow === undefined ? "subagent" : "workflow",
-      title:
-        subagent.title ??
-        (subagent.prompt.length > 80 ? `${subagent.prompt.slice(0, 77)}...` : subagent.prompt),
+      title: subagent.title ?? promptTitle(subagent.prompt),
       role: null,
       model: subagent.model,
       effort: null,
@@ -237,11 +374,12 @@ export function projectedSubagentsToRuntime(
 
 export function deriveWorkflowGroups(
   agents: ReadonlyArray<RuntimeSubagent>,
+  resolve: M = mSource,
 ): ReadonlyArray<SubagentWorkflowGroup> {
   const workflows = agents
     .filter((agent) => agent.kind === "workflow")
     .sort((a, b) => a.firstSeenAt.localeCompare(b.firstSeenAt) || a.id.localeCompare(b.id));
-  const members = groupBy(
+  const members = Arr.groupBy(
     agents.filter((agent) => agent.kind !== "workflow" && agent.parentAgentId !== null),
     (agent) => agent.parentAgentId!,
   );
@@ -256,7 +394,9 @@ export function deriveWorkflowGroups(
       if (member.phaseIndex === null) continue;
       phaseTitles.set(
         member.phaseIndex,
-        member.phaseTitle ?? phaseTitles.get(member.phaseIndex) ?? `Phase ${member.phaseIndex + 1}`,
+        member.phaseTitle ??
+          phaseTitles.get(member.phaseIndex) ??
+          resolve(msg`Phase ${{ number: member.phaseIndex + 1 }}`),
       );
     }
     for (const phase of workflow.phases) phaseTitles.set(phase.index, phase.title);
@@ -296,7 +436,9 @@ export function deriveWorkflowGroups(
 }
 
 // Workflow scripts open with their `meta` export, after any leading comments.
-const WORKFLOW_SCRIPT_START = /^\s*(?:(?:\/\/[^\n]*|\/\*[\s\S]*?\*\/)\s*)*export\s+const\s+meta\b/;
+// Each comment has one way to match, so a prompt of `////` divider lines cannot backtrack.
+const WORKFLOW_SCRIPT_START =
+  /^\s*(?:(?:\/\/[^\r\n\u2028\u2029]*(?:[\r\n\u2028\u2029]|$)|\/\*(?:[^*]|\*(?!\/))*\*\/)\s*)*export\s+const\s+meta\b/;
 
 /**
  * Whether a user message is the script a provider-native workflow runs. Servers mark every
@@ -331,16 +473,19 @@ export interface WorkflowOpening {
  * shown as the workflow's plan. The coordinator row lives on the parent thread, so
  * `parentSubagents` is the parent projection's subagents, or null when it is not loaded.
  */
-export function resolveWorkflowOpening(input: {
-  readonly thread: Pick<OrchestrationV2AppThread, "id" | "lineage" | "creationSource">;
-  readonly messages: ReadonlyArray<{
-    readonly id: string;
-    readonly role: string;
-    readonly text: string;
-    readonly workflowScript?: boolean | undefined;
-  }>;
-  readonly parentSubagents: ReadonlyArray<ProjectedSubagent> | null;
-}): WorkflowOpening | null {
+export function resolveWorkflowOpening(
+  input: {
+    readonly thread: Pick<OrchestrationV2AppThread, "id" | "lineage" | "creationSource">;
+    readonly messages: ReadonlyArray<{
+      readonly id: string;
+      readonly role: string;
+      readonly text: string;
+      readonly workflowScript?: boolean | undefined;
+    }>;
+    readonly parentSubagents: ReadonlyArray<ProjectedSubagent> | null;
+  },
+  resolve: M = mSource,
+): WorkflowOpening | null {
   if (!isProviderNativeSubagentThread(input.thread)) return null;
   const first = input.messages.find((message) => message.role === "user");
   if (first === undefined) return null;
@@ -359,7 +504,7 @@ export function resolveWorkflowOpening(input: {
     group:
       coordinator?.workflow === undefined
         ? null
-        : (deriveWorkflowGroups(projectedSubagentsToRuntime([coordinator]))[0] ?? null),
+        : (deriveWorkflowGroups(projectedSubagentsToRuntime([coordinator]), resolve)[0] ?? null),
   };
 }
 
@@ -379,13 +524,23 @@ export function workflowOpeningParentThreadId(input: {
     : null;
 }
 
+const WORKFLOW_AGENT_COUNTS = {
+  working: ({ count }: { count: number }) => msg`${{ count }} working`,
+  done: ({ count }: { count: number }) => msg`${{ count }} done`,
+  failed: ({ count }: { count: number }) => msg`${{ count }} failed`,
+  stopped: ({ count }: { count: number }) => msg`${{ count }} stopped`,
+};
+
 /** The opening block's heading: the workflow, what it does, and how its agents stand. */
-export function workflowOpeningHeadline(opening: WorkflowOpening): {
+export function workflowOpeningHeadline(
+  opening: WorkflowOpening,
+  resolve: M = mSource,
+): {
   readonly title: string;
   readonly description: string | null;
   readonly agents: string | null;
 } {
-  const title = opening.name ?? opening.description ?? "Workflow";
+  const title = opening.name ?? opening.description ?? resolve(msg("Workflow"));
   const members =
     opening.group === null
       ? []
@@ -407,15 +562,20 @@ export function workflowOpeningHeadline(opening: WorkflowOpening): {
   const agents =
     members.length === 0
       ? null
-      : `${members.length} ${members.length === 1 ? "agent" : "agents"} · ${[
-          "working",
-          "done",
-          "failed",
-          "stopped",
-        ]
-          .filter((key) => counts.has(key))
-          .map((key) => `${counts.get(key)} ${key}`)
-          .join(" · ")}`;
+      : [
+          resolve(
+            msg`${plural(
+              { count: members.length },
+              {
+                one: part`${{ count: members.length }} agent`,
+                other: part`${{ count: members.length }} agents`,
+              },
+            )}`,
+          ),
+          ...(["working", "done", "failed", "stopped"] as const)
+            .filter((key) => counts.has(key))
+            .map((key) => resolve(WORKFLOW_AGENT_COUNTS[key]({ count: counts.get(key)! }))),
+        ].join(" · ");
   return {
     title,
     description:

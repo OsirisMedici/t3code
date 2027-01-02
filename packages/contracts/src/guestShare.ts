@@ -64,6 +64,21 @@ export const GuestShareCreateResult = Schema.Struct({
 });
 export type GuestShareCreateResult = typeof GuestShareCreateResult.Type;
 
+/** Threads with a link that has not expired on the host's clock, used or not. */
+export const GuestShareListResult = Schema.Struct({
+  shares: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      shareId: GuestShareId,
+      title: Schema.String,
+      guestName: ThreadGuestShare.fields.guestName,
+      /** Absent on older servers. */
+      expiresAt: Schema.optionalKey(ThreadGuestShare.fields.expiresAt),
+    }),
+  ),
+});
+export type GuestShareListResult = typeof GuestShareListResult.Type;
+
 const GUEST_SHARE_CREATE_MESSAGES = {
   disabled: "Guest links are off. Turn them on in Settings > Labs.",
   connect_unavailable: "Guest links need a running T3 Connect tunnel.",
@@ -129,6 +144,11 @@ export const guestSessionCookieName = (shareId: string) => `t3_guest_${shareId}`
 export const GUEST_RENDER_ROUTE = `${GUEST_ROUTE_PREFIX}/render`;
 /** One item of the shared thread, as an expanded row loads it: `?share=<share id>&item=<id>`. */
 export const GUEST_ITEM_ROUTE = `${GUEST_ROUTE_PREFIX}/item`;
+/**
+ * Older turns of the shared thread, as the owner's "Load earlier turns" pages them:
+ * `?share=<share id>&cursor=<history cursor>`.
+ */
+export const GUEST_HISTORY_ROUTE = `${GUEST_ROUTE_PREFIX}/history`;
 /** Server-sent output frames of one command in the shared thread: `?share=<share id>&item=<id>`. */
 export const GUEST_COMMAND_OUTPUT_ROUTE = `${GUEST_ROUTE_PREFIX}/command-output`;
 /**

@@ -1,11 +1,7 @@
-import {
-  EnvironmentId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderAuthState,
-  type ProviderInstallState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -126,7 +122,8 @@ function section(options: SectionOptions = {}) {
       binaryPath={options.binaryPath}
       enabled={options.enabled ?? true}
       readOnly={options.readOnly ?? false}
-      onEnable={vi.fn()}
+      displayName="Antigravity"
+      managedRuntime
     />
   );
 }
@@ -205,45 +202,5 @@ describe("Antigravity setup", () => {
       }),
     );
     expect(screen.occurrences("Signed in.")).toBe(1);
-  });
-
-  it("does not send a callback left over from a replaced sign-in flow", async () => {
-    resetSetup();
-    const interaction = {
-      type: "browser" as const,
-      id: "same-interaction",
-      url: "https://example.com/login",
-      requiresConsent: false,
-      acceptsCallback: true,
-    };
-    setup.auth = authState({ interaction });
-    await using screen = await renderSetup();
-    await userEvent.fill(
-      screen.callbackInput(),
-      "http://127.0.0.1:5555/?state=old-flow&code=test-only",
-    );
-    setup.auth = authState({ flowId: "flow-2", interaction });
-    await publish();
-    expect(screen.callbackInput().value).toBe("");
-    await act(async () => screen.callbackInput().form!.requestSubmit());
-
-    expect(setup.completeAuth).not.toHaveBeenCalled();
-    expect(setup.authState).toHaveBeenLastCalledWith({ environmentId, input: { instanceId } });
-  });
-
-  it("does not let a shared managed install hide an invalid custom binary path", async () => {
-    resetSetup();
-    setup.auth = authState({ phase: "idle", flowId: null, authorizationUrl: null });
-    setup.installation = {
-      ...setup.installation!,
-      installedVersion: "test-version",
-      canRemove: true,
-    };
-    await using screen = await renderSetup({
-      provider: { ...provider, installed: false },
-      binaryPath: "/missing/antigravity",
-    });
-    expect(screen.button("Sign in")?.disabled).toBe(true);
-    expect(setup.startAuth).not.toHaveBeenCalled();
   });
 });

@@ -7,7 +7,7 @@ import type {
   DevicePlatform,
   DevicePlatformAvailability,
   DeviceSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/device";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -17,9 +17,10 @@ export class DeviceHostError extends Schema.TaggedError<DeviceHostError>()("Devi
   hostId: Schema.String,
   step: Schema.String,
   cause: Schema.Defect(),
+  platformReason: Schema.optional(Schema.String),
 }) {
   override get message(): string {
-    return `Device host ${this.hostId} failed while ${this.step}.`;
+    return this.platformReason ?? `Device host ${this.hostId} failed while ${this.step}.`;
   }
 }
 
@@ -67,6 +68,8 @@ export class AgentDeviceStartError extends Schema.TaggedError<AgentDeviceStartEr
 
 export interface DeviceHubEndpoint {
   readonly origin: string;
+  /** The hub's session token, which the hub requires on every request. */
+  readonly token?: string;
 }
 
 export interface AgentDeviceEndpoint {
@@ -110,6 +113,8 @@ export interface DeviceOperations {
       readonly detail: string | undefined;
       /** Some Android virtual devices could not be listed; the rest are. */
       readonly androidDiscoveryIncomplete?: boolean;
+      /** Platforms that could not be listed; their last known devices stay listed. */
+      readonly incompletePlatforms?: ReadonlyArray<DevicePlatform>;
     },
     DeviceOperationError
   >;
@@ -137,20 +142,40 @@ export interface DeviceOperations {
     deviceId: string,
   ) => Effect.Effect<AgentDeviceBinding, DeviceHostUnavailableError>;
   /**
-   * Set by hosts that end devices on their own (EAS stops sessions at their
+   * Set by hosts that end devices on their own (Expo stops sessions at their
    * limits), so a session on a device the host stops listing is dropped.
    */
   readonly endsDevices?: boolean;
+  /**
+   * Platforms whose device ids never change and whose `boot` and `attach` act on the live device
+   * whatever the last listing said, so opening a listed device needs no new listing.
+   */
+  readonly fixedIdPlatforms?: ReadonlyArray<DevicePlatform>;
 }
 
 export interface DeviceHostReady {
   readonly nodePath: string;
+  /**
+   * Ends an agent-device session on the daemon that serves `deviceId`. Hosts
+   * with a shared daemon provide it only while that daemon runs; hosts with a
+   * daemon per device succeed when the device's daemon is gone. Cleanup never
+   * starts a daemon or a device.
+   */
+  readonly releaseAgentSession?: (
+    session: string,
+    deviceId: string,
+  ) => Effect.Effect<void, DeviceOperationError>;
   readonly hub: DeviceHubEndpoint;
   readonly devices: DeviceOperations;
   readonly run: (
     command: string,
     args: ReadonlyArray<string>,
-    options?: { readonly timeoutMs?: number; readonly stdin?: string },
+    options?: {
+      readonly timeoutMs?: number;
+      readonly stdin?: string;
+      /** Local output cap; SSH output is not capped. */
+      readonly maxOutputBytes?: number;
+    },
   ) => Effect.Effect<{ readonly stdout: string; readonly stderr: string; readonly code: number }>;
   readonly helpers: {
     readonly serveSimAxSettings: string | null;

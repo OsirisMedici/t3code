@@ -1,21 +1,20 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This adapter test binds a real local socket or Windows named pipe and verifies its cleanup.
+// oxlint-disable effecttsgo/node-builtin-import -- This adapter test binds a real local socket or Windows named pipe and verifies its cleanup.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import {
-  ProjectId,
-  ThreadId,
-  type DesktopAppActivationRequest,
-  type DesktopAppActivationResponse,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopAppActivationRequest,
+  DesktopAppActivationResponse,
+} from "@t3tools/contracts/desktopAppActivation";
 import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { afterEach, describe, expect } from "vite-plus/test";
-
 import { startDesktopAppControlServer } from "./DesktopAppActivation.ts";
 
 const openServers: Array<{ close: () => Promise<void> }> = [];
@@ -44,9 +43,14 @@ function request(requestId: string, platform: NodeJS.Platform): DesktopAppActiva
   };
 }
 
-function startOkServer(target: ReturnType<typeof makeTarget>, userId: number | undefined) {
+function startOkServer(
+  target: ReturnType<typeof makeTarget>,
+  userId: number | undefined,
+  platform: NodeJS.Platform,
+) {
   return startDesktopAppControlServer({
     ...target,
+    platform,
     userId,
     handle: async (input) => ({
       version: 1,
@@ -81,44 +85,6 @@ function exchange(address: string, payload: DesktopAppActivationRequest) {
 }
 
 describe("desktop app control server", () => {
-  it.effect("cancels a queued request when the client disconnects", () =>
-    Effect.gen(function* () {
-      const platform = yield* HostProcess.Platform;
-      const userId = yield* HostProcess.UserId;
-      yield* Effect.promise(async () => {
-        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-cancel-test-"));
-        const target = makeTarget(NodePath.join(root, "userdata"), platform, userId);
-        let resolveCanceled: (requestId: string) => void = () => undefined;
-        const canceled = new Promise<string>((resolve) => {
-          resolveCanceled = resolve;
-        });
-        const server = await startDesktopAppControlServer({
-          ...target,
-          userId,
-          handle: () => new Promise(() => undefined),
-          cancel: resolveCanceled,
-          onReclaimError: () => undefined,
-        });
-        openServers.push(server);
-        const socket = NodeNet.createConnection(target.address);
-        await new Promise<void>((resolve, reject) => {
-          socket.once("error", reject);
-          socket.once("connect", () => {
-            socket.write(`${JSON.stringify(request("request-canceled", platform))}\n`, () => {
-              socket.destroy();
-              resolve();
-            });
-          });
-        });
-
-        await expect(canceled).resolves.toBe("request-canceled");
-        await server.close();
-        openServers.splice(openServers.indexOf(server), 1);
-        await NodeFSP.rm(root, { recursive: true, force: true });
-      });
-    }),
-  );
-
   it.effect("keeps a newer app's socket when an older app on the same state dir quits", () =>
     Effect.gen(function* () {
       const platform = yield* HostProcess.Platform;
@@ -127,8 +93,8 @@ describe("desktop app control server", () => {
       yield* Effect.promise(async () => {
         const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-takeover-test-"));
         const target = makeTarget(NodePath.join(root, "userdata"), platform, userId);
-        const older = await startOkServer(target, userId);
-        await startOkServer(target, userId);
+        const older = await startOkServer(target, userId, platform);
+        await startOkServer(target, userId, platform);
 
         await older.close();
 
@@ -140,26 +106,54 @@ describe("desktop app control server", () => {
     }),
   );
 
-  it.effect("binds its address again after the socket file is removed", () =>
+  it.effect("reclaims the socket after another app that replaced the directory quits", () =>
     Effect.gen(function* () {
       const platform = yield* HostProcess.Platform;
-      const userId = yield* HostProcess.UserId;
-      if (platform === "win32") return;
+      // Windows uses a named pipe and macOS polls instead of watching.
+      if (platform === "win32" || platform === "darwin") return;
       yield* Effect.promise(async () => {
-        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-reclaim-test-"));
-        const target = makeTarget(NodePath.join(root, "userdata"), platform, userId);
-        const server = await startOkServer(target, userId);
+        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-watch-test-"));
+        const target = makeTarget(NodePath.join(root, "userdata"), platform, undefined);
+        const directory = target.directory!;
+        const socketName = NodePath.basename(target.address);
+        const replacement = NodePath.join(root, "replacement");
+        const server = await startOkServer(target, undefined, platform);
+        try {
+          // Stands in for the other app's socket; only its presence matters.
+          await NodeFSP.mkdir(replacement);
+          await NodeFSP.writeFile(NodePath.join(replacement, socketName), "");
 
-        await NodeFSP.unlink(target.address);
-        await server.reclaim();
+          // Registered after the server's watch, so the server has seen the event once this resolves.
+          const replaced = new Promise<void>((resolve) => {
+            const watch = NodeFS.watch(directory, () => {
+              watch.close();
+              resolve();
+            });
+          });
+          // Swap synchronously so the server never sees the directory missing.
+          NodeFS.renameSync(directory, NodePath.join(root, "replaced"));
+          NodeFS.renameSync(replacement, directory);
+          await replaced;
+          await server.reclaim();
 
-        await expect(
-          exchange(target.address, request("reclaimed", platform)),
-        ).resolves.toMatchObject({
-          ok: true,
-          requestId: "reclaimed",
-        });
-        await NodeFSP.rm(root, { recursive: true, force: true });
+          const reclaimed = new Promise<void>((resolve) => {
+            const watch = NodeFS.watch(directory, () => {
+              if (!NodeFS.existsSync(target.address)) return;
+              watch.close();
+              resolve();
+            });
+          });
+          NodeFS.unlinkSync(target.address);
+          await reclaimed;
+
+          await expect(
+            exchange(target.address, request("after-directory-replace", platform)),
+          ).resolves.toMatchObject({ ok: true });
+        } finally {
+          await server.close();
+          await NodeFSP.rm(root, { recursive: true, force: true });
+          await NodeFSP.rm(directory, { recursive: true, force: true });
+        }
       });
     }),
   );

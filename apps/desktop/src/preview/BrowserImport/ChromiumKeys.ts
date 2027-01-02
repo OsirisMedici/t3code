@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - `node:crypto` implements the
+// oxlint-disable effecttsgo/node-builtin-import -- `node:crypto` implements the
 // OSCrypt key derivation Chromium uses; Effect has no equivalent.
 import * as NodeCrypto from "node:crypto";
 
@@ -9,7 +9,8 @@ import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { LinuxBrowserSecretPath } from "./LinuxBrowserSecret.ts";
 
 const KEY_SALT = "saltysalt";
@@ -59,8 +60,8 @@ const readKeychainSecret = Effect.fn("ChromiumKeys.readKeychainSecret")(function
     try: () => import("@napi-rs/keyring"),
     catch: (cause) => new ChromiumKeyError({ reason: "keychainUnavailable", cause }),
   });
-  const secret = yield* Effect.try({
-    try: () => new Keyring.Entry(service, account).getPassword(),
+  const secret = yield* Effect.tryPromise({
+    try: () => new Keyring.AsyncEntry(service, account).getPassword(),
     catch: (cause) => {
       const message = String((cause as { message?: unknown } | undefined)?.message ?? "");
       const missing = /no (matching )?entry|not found/i.test(message);
@@ -70,16 +71,14 @@ const readKeychainSecret = Effect.fn("ChromiumKeys.readKeychainSecret")(function
       });
     },
   });
-  if (secret === null || secret === "") {
+  if (!secret) {
     return yield* new ChromiumKeyError({ reason: "keychainItemMissing" });
   }
   return secret;
 });
 
 /** Exit codes distinguish missing keys, denied access, and unavailable keyrings without localized message parsing. */
-export const readLinuxSecret = Effect.fn("ChromiumKeys.readLinuxSecret")(function* (
-  application: string,
-) {
+const readLinuxSecret = Effect.fn("ChromiumKeys.readLinuxSecret")(function* (application: string) {
   return yield* Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -141,7 +140,7 @@ const WINDOWS_DPAPI_SCRIPT =
   "$plain=[Security.Cryptography.ProtectedData]::Unprotect($encrypted,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser);" +
   "[Console]::Out.Write([Convert]::ToBase64String($plain))";
 
-export const decodeWindowsWrappedKey = Effect.fn("ChromiumKeys.decodeWindowsWrappedKey")(function* (
+const decodeWindowsWrappedKey = Effect.fn("ChromiumKeys.decodeWindowsWrappedKey")(function* (
   contents: string,
 ) {
   const state = yield* decodeWindowsLocalState(contents).pipe(

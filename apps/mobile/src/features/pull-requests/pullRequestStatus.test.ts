@@ -1,4 +1,8 @@
-import type { PullRequestActivity, PullRequestCheck, PullRequestComment } from "@t3tools/contracts";
+import type {
+  PullRequestActivity,
+  PullRequestCheck,
+  PullRequestComment,
+} from "@t3tools/contracts/pullRequest";
 import { describe, expect, it } from "vite-plus/test";
 import { pullRequestChecksSummary, pullRequestReviewSummary } from "./pullRequestStatus";
 
@@ -45,6 +49,11 @@ describe("mobile overview review status", () => {
         activity([approved, review("DISMISSED", "2026-10-10T10:00:00Z")]),
       ).reviews,
     ).toEqual([]);
+    const partial = pullRequestReviewSummary(
+      { reviewers: [author] },
+      { ...activity([{ ...approved, approvalConfirmed: false }]), currentApprovers: [author] },
+    );
+    expect(partial.title).toBe("Approved by julius");
     const result = pullRequestReviewSummary(
       { reviewers: [author] },
       {
@@ -55,6 +64,7 @@ describe("mobile overview review status", () => {
       },
     );
     expect(result.title).toBe("Awaiting review");
+    expect(result.reviews.map((review) => review.outdated)).toEqual([true]);
   });
 
   it("keeps an approval when a later review only comments, and normalizes provider spelling", () => {
@@ -81,5 +91,8 @@ describe("mobile overview check status", () => {
     expect(
       pullRequestChecksSummary({ checks: [check("success"), check("pending"), check("failure")] }),
     ).toMatchObject({ title: "1 check failing", count: "1 of 3" });
+    expect(
+      pullRequestChecksSummary({ checks: [check("success"), check("cancelled")] }),
+    ).toMatchObject({ title: "1 check failing", tint: "accent-danger-foreground" });
   });
 });

@@ -1,4 +1,7 @@
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { connectionUnavailableLabel } from "@t3tools/client-runtime/thread-connection-status";
+import { mSource } from "gt-react-native";
+
+import type { MessageResolver } from "../../i18n/messages";
 
 export interface FloatingStatusAction {
   readonly label: string;
@@ -8,9 +11,6 @@ export interface FloatingStatusAction {
 }
 
 export type FloatingWorkingStatus =
-  | { readonly kind: "working"; readonly startedAt: string }
-  | { readonly kind: "syncing"; readonly label: string }
-  | { readonly kind: "compacting" }
   | {
       readonly kind: "child-input";
       readonly label: string;
@@ -18,67 +18,32 @@ export type FloatingWorkingStatus =
       readonly onPress: () => void;
     }
   | {
-      readonly kind: "background";
+      readonly kind: "stop";
       readonly label: string;
-      readonly accessibilityLabel: string;
-      readonly waiting: boolean;
-      readonly onPress: () => void;
-      readonly action: FloatingStatusAction;
+      readonly unresponsive: boolean;
+      readonly action: FloatingStatusAction | null;
     }
   | {
-      readonly kind: "lifecycle";
-      readonly state: "snoozed" | "settled" | "woke";
+      readonly kind: "goal";
       readonly label: string;
-      readonly action: FloatingStatusAction;
+      readonly usage: string | null;
+      readonly objective: string;
+      readonly accessibilityLabel: string;
+      readonly onPress: () => void;
+      readonly actions: ReadonlyArray<FloatingStatusAction>;
     }
-  | { readonly kind: "goal"; readonly label: string; readonly accessibilityLabel: string }
+  | { readonly kind: "extension"; readonly label: string; readonly onPress: () => void }
   | { readonly kind: "preparing"; readonly label: string }
   | {
       readonly kind: "connection";
-      readonly tone: "reconnecting" | "unavailable";
       readonly label: string;
       readonly onPress: () => void;
     };
 
-export function connectionFloatingStatus(input: {
-  readonly connectionError: string | null;
-  readonly connectionState: EnvironmentConnectionPhase;
-  readonly environmentLabel: string | null;
-  readonly onReconnect: () => void;
-}): FloatingWorkingStatus | null {
-  const environmentLabel = input.environmentLabel ?? "Environment";
-  const unavailable = (label: string): FloatingWorkingStatus => ({
-    kind: "connection",
-    tone: "unavailable",
-    label,
-    onPress: input.onReconnect,
-  });
-
-  switch (input.connectionState) {
-    case "connecting":
-    case "reconnecting":
-      return {
-        kind: "connection",
-        tone: "reconnecting",
-        label:
-          input.connectionError === null
-            ? `Reconnecting to ${environmentLabel}...`
-            : `Failed to connect. Retrying ${environmentLabel}...`,
-        onPress: input.onReconnect,
-      };
-    case "offline":
-      return unavailable("You are offline");
-    case "unsupported":
-      return unavailable("Client not supported");
-    case "error":
-      return unavailable(
-        input.connectionError
-          ? `Failed to connect to ${environmentLabel}: ${input.connectionError}`
-          : `Failed to connect to ${environmentLabel}`,
-      );
-    case "available":
-      return unavailable(`${environmentLabel} is not connected`);
-    case "connected":
-      return null;
-  }
+export function connectionFloatingStatus(
+  input: Parameters<typeof connectionUnavailableLabel>[0] & { readonly onReconnect: () => void },
+  resolve: MessageResolver = mSource,
+): FloatingWorkingStatus | null {
+  const label = connectionUnavailableLabel(input, resolve);
+  return label === null ? null : { kind: "connection", label, onPress: input.onReconnect };
 }

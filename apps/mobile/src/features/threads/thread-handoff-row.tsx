@@ -1,33 +1,36 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { resolveHandoffEndpoints, type HandoffEndpoints } from "@t3tools/client-runtime/handoff";
-import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import {
-  normalizeProviderAccentColor,
-  resolveProviderInstanceDisplayName,
-  shouldShowInstanceBadge,
-} from "@t3tools/client-runtime/state/provider-instance-display";
+  resolveHandoffEndpoints,
+  resolveModelSwitchLabel,
+  type HandoffEndpoints,
+} from "@t3tools/client-runtime/handoff";
+import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  type BadgedServerProvider,
+  resolveBadgedServerProviders,
+} from "@t3tools/client-runtime/state/thread-provider-instance";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
+  OrchestrationV2ModelSwitch,
   OrchestrationV2ProjectedTurnItem,
-  ProviderInstanceId,
-  ServerProvider,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import * as Atom from "effect/reactivity/Atom";
+import { useGT } from "gt-react-native";
 import { useMemo } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { environmentThreadDetails } from "../../state/threads";
+import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
+import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { ThreadContextDivider } from "./thread-context-divider";
-
-type HandoffProvider = ServerProvider & {
-  readonly driverKind: ServerProvider["driver"];
-  readonly acpRegistryAgentId: string | undefined;
-};
 
 function handoffEndpointsAtom(
   environmentId: EnvironmentId,
@@ -37,12 +40,77 @@ function handoffEndpointsAtom(
   const ref = scopeThreadRef(environmentId, sourceThreadId);
   return Atom.make((get) => {
     if (item.type !== "handoff") return null;
-    const projection = get(environmentThreadDetails.threadAtom(ref))?.projection;
+    const projection = get(environmentThreadDetails.threadOutlineAtom(ref))?.projection;
     const next = resolveHandoffEndpoints(item, projection?.runs ?? []);
     // Run activity changes frequently; only endpoint changes affect this row.
     if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;
     return previous;
   });
+}
+
+/**
+ * Where a thread that moved from another machine picks up; what is above it happened there.
+ * Drawn as a context handoff is, with the two machines in place of the two models.
+ */
+export function ThreadMovedDivider(props: {
+  fromEnvironmentId: EnvironmentId | undefined;
+  toEnvironmentId: EnvironmentId;
+  iconColor: ColorValue;
+}) {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  const find = (id: EnvironmentId | undefined) =>
+    environments.find((environment) => environment.environmentId === id);
+  const from = find(props.fromEnvironmentId);
+  const to = find(props.toEnvironmentId);
+  const endpoint = (environment: NonNullable<typeof from>) => (
+    <View className="max-w-full flex-row items-center gap-1.5">
+      <EnvironmentMachineSymbol
+        kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+        size={12}
+        tintColorClassName="accent-foreground-muted"
+      />
+      <Text numberOfLines={1} className="shrink font-t3-medium text-xs text-foreground-muted">
+        {environment.label}
+      </Text>
+    </View>
+  );
+  const arrives = to !== undefined && to.environmentId !== from?.environmentId ? to : null;
+  return (
+    // Imported messages above have no footer row, so the divider brings its own space.
+    <View className="mt-3">
+      <ThreadContextDivider
+        icon="arrow.up.right"
+        iconColor={props.iconColor}
+        label={from !== undefined && arrives === null ? gt`Thread moved from` : gt`Thread moved`}
+      >
+        <View className="flex-row flex-wrap items-center justify-center gap-1.5">
+          {from === undefined ? (
+            <Text className="text-xs text-foreground-muted">{gt`from another machine`}</Text>
+          ) : (
+            endpoint(from)
+          )}
+          {arrives !== null ? (
+            <>
+              <SymbolView name="arrow.right" size={12} tintColor={props.iconColor} />
+              {endpoint(arrives)}
+            </>
+          ) : null}
+        </View>
+      </ThreadContextDivider>
+    </View>
+  );
+}
+
+/** A same-harness model or effort change, under the message that made it. Shows only what changed. */
+export function ThreadModelSwitchNote(props: {
+  environmentId: EnvironmentId;
+  modelSwitch: OrchestrationV2ModelSwitch;
+}) {
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const label = resolveModelSwitchLabel(props.modelSwitch, providers);
+  if (label === null) return null;
+  return <Text className="mt-1 pr-0.5 text-right text-xs text-foreground-muted">{label}</Text>;
 }
 
 export function ThreadHandoffRow(props: {
@@ -51,6 +119,7 @@ export function ThreadHandoffRow(props: {
   iconColor: ColorValue;
   surfaceColor: string;
 }) {
+  const gt = useGT();
   const { item } = props.projectedItem;
   const endpointsAtom = useMemo(
     () => handoffEndpointsAtom(props.environmentId, props.projectedItem),
@@ -65,13 +134,13 @@ export function ThreadHandoffRow(props: {
       endpoints={endpoints}
       iconColor={color}
       surfaceColor={props.surfaceColor}
-      label="Context handoff"
+      label={gt`Context handoff`}
       failed={item.status === "failed"}
     />
   );
 }
 
-export function ThreadHandoffDivider(props: {
+function ThreadHandoffDivider(props: {
   environmentId: EnvironmentId;
   endpoints: HandoffEndpoints;
   iconColor: ColorValue;
@@ -82,20 +151,7 @@ export function ThreadHandoffDivider(props: {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const { endpoints } = props;
   const endpointProps = {
-    providers: (config?.providers ?? []).map((provider) => {
-      const rawConfig = config?.settings.providerInstances[provider.instanceId]?.config;
-      const instanceConfig =
-        rawConfig !== null && typeof rawConfig === "object"
-          ? (rawConfig as Readonly<Record<string, unknown>>)
-          : null;
-      const agentId = instanceConfig?.source === "local" ? undefined : instanceConfig?.agentId;
-      return {
-        ...provider,
-        driverKind: provider.driver,
-        accentColor: normalizeProviderAccentColor(provider.accentColor),
-        acpRegistryAgentId: typeof agentId === "string" ? agentId.trim() || undefined : undefined,
-      };
-    }),
+    providers: resolveBadgedServerProviders(config),
     surfaceColor: props.surfaceColor,
   };
   return (
@@ -131,9 +187,10 @@ export function ThreadHandoffDivider(props: {
 function HandoffEndpoint(props: {
   instanceId: ProviderInstanceId;
   model?: string | undefined;
-  providers: ReadonlyArray<HandoffProvider>;
+  providers: ReadonlyArray<BadgedServerProvider>;
   surfaceColor: string;
 }) {
+  const gt = useGT();
   const provider = props.providers.find((candidate) => candidate.instanceId === props.instanceId);
   const model = provider?.models.find((candidate) => candidate.slug === props.model);
   const label =
@@ -141,12 +198,11 @@ function HandoffEndpoint(props: {
     model?.name ??
     props.model ??
     (provider ? resolveProviderInstanceDisplayName(provider) : props.instanceId);
-  const showBadge = provider !== undefined && shouldShowInstanceBadge(provider, props.providers);
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityHint="Show provider account"
+      accessibilityHint={gt`Show provider account`}
       className="min-h-6 max-w-full flex-row items-center justify-center gap-1.5"
       hitSlop={{ top: 8, bottom: 8 }}
       onPress={() =>
@@ -156,13 +212,14 @@ function HandoffEndpoint(props: {
         )
       }
     >
-      {showBadge && provider !== undefined ? (
+      {provider?.showBadge ? (
         <ProviderInstanceIcon
           provider={provider.driver}
           iconUrl={provider.iconUrl}
           size={14}
           displayName={resolveProviderInstanceDisplayName(provider)}
           accentColor={provider.accentColor}
+          badgeText={provider.initials}
           showBadge
           surfaceColor={props.surfaceColor}
         />

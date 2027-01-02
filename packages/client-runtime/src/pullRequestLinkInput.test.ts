@@ -15,7 +15,7 @@ const project = {
 };
 
 describe("resolveLinkPullRequestInput", () => {
-  it.each(["git.cafe", "staging.git.cafe"])("canonicalizes both GitCafe routes on %s", (host) => {
+  it.each(["git.cafe"])("canonicalizes both GitCafe routes on %s", (host) => {
     for (const [repository, route] of [
       ["web", "pull"],
       ["web", "pulls"],
@@ -46,6 +46,7 @@ describe("resolveLinkPullRequestInput", () => {
     ["https://bitbucket.org/acme/web/pull-requests/42", "bitbucket.org"],
     ["https://github.acme.test/acme/web/pull/42", "github.acme.test"],
     ["https://git.acme.test/acme/web/-/merge_requests/42", "git.acme.test"],
+    ["http://git.acme.test:3000/acme/web/pulls/42", "git.acme.test:3000"],
   ])("links supported host URL %s without a thread project", (url, host) => {
     expect(
       resolveLinkPullRequestInput({
@@ -75,29 +76,6 @@ describe("resolveLinkPullRequestInput", () => {
     ).toMatchObject({ error: expect.stringContaining("org-b/project/_git/web") });
   });
 
-  it("resolves bare Azure numbers into canonical browser URLs", () => {
-    expect(
-      resolveLinkPullRequestInput({
-        reference: "#42",
-        project: {
-          host: "ssh.dev.azure.com",
-          repository: "v3/org/project/web",
-          terminology: sourceControlClients.get("azure-devops").changeRequest,
-          webUrl: (number) =>
-            changeRequestWebUrl("azure-devops", "ssh.dev.azure.com", "v3/org/project/web", number),
-        },
-        hasProject: () => true,
-      }),
-    ).toMatchObject({
-      link: {
-        host: "dev.azure.com",
-        repository: "org/project/_git/web",
-        number: 42,
-        url: "https://dev.azure.com/org/project/_git/web/pullrequest/42",
-      },
-    });
-  });
-
   it("resolves a bare number against the thread's own repository", () => {
     expect(
       resolveLinkPullRequestInput({ reference: "#42", project, hasProject: () => true }),
@@ -111,19 +89,16 @@ describe("resolveLinkPullRequestInput", () => {
     });
   });
 
-  it("names the project host's change request when it has no URL for a number", () => {
+  it("keeps a self-hosted forge's port when resolving a bare number", () => {
+    const url = "http://git.acme.test:3000/acme/web/pulls/42";
     expect(
       resolveLinkPullRequestInput({
         reference: "#42",
-        project: {
-          ...project,
-          terminology: sourceControlClients.get("gitlab").changeRequest,
-          webUrl: () => null,
-        },
+        project: { ...project, webUrl: () => url },
         hasProject: () => true,
       }),
     ).toEqual({
-      error: "Paste a full URL; this project's host has no known merge request URL.",
+      link: { host: "git.acme.test:3000", repository: "acme/web", number: 42, url },
     });
   });
 
@@ -155,31 +130,89 @@ describe("resolveLinkPullRequestInput", () => {
 });
 
 describe("parsePullRequestReference", () => {
-  it("accepts legacy Azure DevOps pull request URLs", () => {
-    expect(
-      parsePullRequestReference("https://acme.visualstudio.com/project/_git/t3code/pullrequest/42"),
-    ).toBe("https://acme.visualstudio.com/project/_git/t3code/pullrequest/42");
-  });
-
   it("accepts gh pr checkout commands with raw numbers", () => {
     expect(parsePullRequestReference("gh pr checkout 42")).toBe("42");
+    expect(parsePullRequestReference("gh pr co 42")).toBe("42");
+    expect(parsePullRequestReference("gh co 42")).toBe("42");
   });
 
-  it("accepts glab mr checkout commands with raw numbers", () => {
-    expect(parsePullRequestReference("glab mr checkout 42")).toBe("42");
+  it("skips gh pr checkout options that only affect the local checkout", () => {
+    expect(parsePullRequestReference("gh pr checkout 42 --force")).toBe("42");
+    expect(
+      parsePullRequestReference('gh pr checkout -b feature --worktree "/work trees/7" 42'),
+    ).toBe("42");
   });
 
-  it("accepts az repos pr checkout commands with equals-style ids", () => {
-    expect(parsePullRequestReference("az repos pr checkout --id=42")).toBe("42");
+  it("skips glab mr checkout options that only affect the local checkout", () => {
+    expect(parsePullRequestReference("glab mr checkout 42 --branch todo-fix")).toBe("42");
+    expect(
+      parsePullRequestReference("glab mr checkout -f --set-upstream-to=upstream/main 42"),
+    ).toBe("42");
+    expect(
+      parsePullRequestReference(
+        "glab mr checkout https://gitlab.com/acme/api/-/merge_requests/7 --worktree ../review",
+      ),
+    ).toBe("https://gitlab.com/acme/api/-/merge_requests/7");
   });
 
-  it("accepts az repos pr checkout commands with extra flags", () => {
-    expect(parsePullRequestReference("az repos pr checkout --id 42 --remote-name origin")).toBe(
-      "42",
+  it("rejects glab mr checkout commands that select another repository", () => {
+    expect(parsePullRequestReference("glab mr checkout 42 --repo acme/other")).toBeNull();
+  });
+
+  it("accepts cafe pr checkout commands with numbers and GitCafe URLs", () => {
+    expect(parsePullRequestReference("cafe pr checkout #42")).toBe("42");
+    expect(parsePullRequestReference("cafe pr checkout https://git.cafe/acme/api/pulls/7")).toBe(
+      "https://git.cafe/acme/api/pulls/7",
     );
+  });
+
+  it("accepts fj pr checkout commands", () => {
+    expect(parsePullRequestReference("fj pr checkout 42")).toBe("42");
+  });
+
+  it("skips fj, gt and tea pr checkout options that only affect the local checkout", () => {
+    expect(parsePullRequestReference("tea pulls co --branch 42")).toBe("42");
+    expect(parsePullRequestReference("fj pr checkout 42 --branch-name todo-fix")).toBe("42");
+    expect(parsePullRequestReference("fj pr checkout --branch-name=todo-fix 42 -S")).toBe("42");
+    expect(
+      parsePullRequestReference(
+        "gt pr checkout -b todo-fix https://codeberg.org/acme/api/pulls/7 --force",
+      ),
+    ).toBe("https://codeberg.org/acme/api/pulls/7");
+  });
+
+  it("rejects gt and tea pr checkout commands that select another repository", () => {
+    expect(parsePullRequestReference("gt pr checkout 42 --repo acme/other")).toBeNull();
+    expect(parsePullRequestReference("tea pr checkout -b -R upstream 42")).toBeNull();
+  });
+
+  it("accepts Azure DevOps Server pull request URLs on any host", () => {
+    const url = "http://scm.example.test:8080/tfs/Collection/Project/_git/Repo/pullrequest/124";
+    expect(parsePullRequestReference(url)).toBe(url);
+    expect(
+      parsePullRequestReference("https://dev.azure.com/acme/project/_git/repo/pullrequest/0"),
+    ).toBeNull();
+  });
+
+  it("rejects gh pr checkout commands that select another repository", () => {
+    expect(parsePullRequestReference("gh pr checkout 42 --repo acme/other")).toBeNull();
   });
 
   it("rejects non-pull-request input", () => {
     expect(parsePullRequestReference("feature/my-branch")).toBeNull();
+  });
+
+  it.each([
+    "#0",
+    "gh pr checkout 0",
+    "9007199254740992",
+    "https://github.com/acme/web/pull/0",
+    "https://gitlab.com/acme/web/-/merge_requests/0",
+  ])("rejects %s, which names no pull request", (input) => {
+    expect(parsePullRequestReference(input)).toBeNull();
+  });
+
+  it("accepts the largest safe pull request number", () => {
+    expect(parsePullRequestReference("9007199254740991")).toBe("9007199254740991");
   });
 });

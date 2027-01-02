@@ -1,4 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 
@@ -10,10 +11,15 @@ import {
 import {
   BearerConnectionTarget,
   ConnectionTransientError,
-  RelayConnectionTarget,
   type SupervisorConnectionState,
 } from "./model.ts";
-import { environmentMcpUrl, presentConnectionState } from "./presentation.ts";
+import {
+  connectionStatusText,
+  connectionStatusTitle,
+  environmentMcpUrl,
+  presentConnectionState,
+  unsavedSshHosts,
+} from "./presentation.ts";
 
 const TARGET = new BearerConnectionTarget({
   environmentId: EnvironmentId.make("environment-1"),
@@ -45,12 +51,13 @@ function supervisorState(overrides: Partial<SupervisorConnectionState>): Supervi
     generation: 0,
     lastFailure: null,
     retryAt: null,
+    refusedRouteIds: [],
     ...overrides,
   };
 }
 
 describe("connection presentation", () => {
-  it("copies the MCP address of the route this device is connected over", () => {
+  it("copies the T3 Connect MCP address first, then the route this device is connected over", () => {
     const route = (connectionId: string, httpBaseUrl: string): ConnectionRoute => {
       const target = new BearerConnectionTarget({ ...TARGET, connectionId });
       return {
@@ -80,28 +87,10 @@ describe("connection presentation", () => {
       "http://100.115.1.44:3773/mcp",
     );
     expect(environmentMcpUrl({ entry })).toBe("http://192.168.4.53:3773/mcp");
-  });
-
-  // regression: #16909 Copy MCP URL falls back to an alternate route when the relay route has no address
-  it("passes over routes without an address of their own", () => {
-    const relay = new RelayConnectionTarget({
-      environmentId: TARGET.environmentId,
-      label: TARGET.label,
-    });
-    const entry: ConnectionCatalogEntry = {
-      ...ENTRY,
-      target: relay,
-      profile: Option.none(),
-      alternateRoutes: [{ target: ENTRY.target, profile: ENTRY.profile }],
-    };
-
-    expect(environmentMcpUrl({ entry, connectedTarget: relay })).toBe(
-      "https://environment.example.test/mcp",
-    );
     expect(
       environmentMcpUrl({
         entry,
-        connectedTarget: relay,
+        connectedTarget: lan.target,
         relayHttpBaseUrl: "https://tunnel.example.test",
       }),
     ).toBe("https://tunnel.example.test/mcp");
@@ -148,23 +137,76 @@ describe("connection presentation", () => {
       error: "Disconnected.",
       traceId: "trace-1",
     });
+    const awaitingApproval = presentConnectionState(
+      supervisorState({
+        phase: "backoff",
+        attempt: 1,
+        retryAt: 1,
+        lastFailure: new ConnectionTransientError({
+          reason: "approval-pending",
+          detail: "Approve this device on Mac mini. It shows code K7QM-2XFD.",
+          traceId: "trace-2",
+        }),
+      }),
+    );
+    expect(awaitingApproval).toEqual({
+      phase: "reconnecting",
+      error: "Approve this device on Mac mini. It shows code K7QM-2XFD.",
+      traceId: "trace-2",
+      awaitingApproval: true,
+    });
+    expect(connectionStatusText(awaitingApproval)).toBe(
+      "Approve this device on Mac mini. It shows code K7QM-2XFD.",
+    );
+    expect(connectionStatusTitle(awaitingApproval)).toBe("Waiting for approval");
+  });
+});
+
+describe("unsavedSshHosts", () => {
+  const base = { alias: "box", hostname: "box", username: null };
+  const known = (port: number, configuredPort?: number): DesktopDiscoveredSshHost => ({
+    ...base,
+    port,
+    ...(configuredPort === undefined ? {} : { configuredPort }),
+    source: "known-hosts",
+  });
+  const config = (configuredPort?: number): DesktopDiscoveredSshHost => ({
+    ...base,
+    hostname: "box.example",
+    port: null,
+    ...(configuredPort === undefined ? {} : { configuredPort }),
+    source: "ssh-config",
+  });
+  const saved = (port: number | null) => ({
+    ...base,
+    hostname: "box.example",
+    username: "dev",
+    port,
   });
 
-  it("preserves an explicitly available environment while offline", () => {
-    expect(
-      presentConnectionState(
-        supervisorState({
-          desired: false,
-          network: "offline",
-          phase: "available",
-          stage: null,
-          attempt: 0,
-        }),
-      ),
-    ).toEqual({
-      phase: "available",
-      error: null,
-      traceId: null,
-    });
+  it.each([
+    ["a known_hosts sibling", [known(2222), known(2223)], 2222, [known(2223)]],
+    ["a sibling of the config port", [config(2222), known(2223)], 2222, [known(2223)]],
+    [
+      "the config host when its sibling is saved",
+      [config(2222), known(2223)],
+      2223,
+      [config(2222)],
+    ],
+    [
+      "only the sibling when the config port is unknown",
+      [config(), known(2223)],
+      2222,
+      [known(2223)],
+    ],
+    [
+      "only the sibling of a host saved without a port",
+      [known(2222, 2222), known(2223, 2222)],
+      null,
+      [known(2223, 2222)],
+    ],
+    ["nothing for a portless save when the config port is unknown", [known(2222)], null, []],
+  ] as const)("keeps %s", (_name, hosts, port, expected) => {
+    expect(unsavedSshHosts(hosts, [saved(port)])).toEqual(expected);
   });
 });

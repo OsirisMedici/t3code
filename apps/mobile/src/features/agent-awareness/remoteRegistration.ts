@@ -5,11 +5,13 @@ import {
 } from "./androidNotifications";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { AppState, Platform } from "react-native";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { getMessages, msg } from "gt-react-native";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type RelayDeviceRegistrationRequest,
   type RelayAgentActivitySnapshotResponse,
@@ -17,25 +19,30 @@ import {
 } from "@t3tools/contracts/relay";
 import { findErrorTraceId } from "@t3tools/client-runtime/errors";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
+import { liveActivityEnvironmentId } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import {
   isAtomCommandInterrupted,
   settleAsyncResult,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 
+import { environmentCatalog } from "../../connection/catalog";
+import { whenLaunchQuiet } from "../../lib/launchSettled";
 import { runtime } from "../../lib/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom } from "../../state/server";
-import type { Preferences } from "../../persistence/mobile-preferences";
+import { MobilePreferencesStore, type Preferences } from "../../persistence/mobile-preferences";
+import * as MobileStorage from "../../persistence/mobile-storage";
 import {
   clearAgentAwarenessRegistrationRecord,
-  loadAgentAwarenessDeviceId,
-  loadAgentAwarenessRegistrationRecord,
-  loadOrCreateAgentAwarenessDeviceId,
   loadPreferences,
-  saveAgentAwarenessRegistrationRecord,
 } from "../../persistence/imperative";
 import type { AgentActivityProps } from "../../widgets/AgentActivity";
+import {
+  agentActivityText,
+  type AgentActivityWidgetSource,
+} from "../../widgets/agentActivityWidgetTimeline";
+import { publishAgentActivityWidget } from "../../widgets/publishAgentActivityWidget";
 import {
   dismissEndedAgentLiveActivities,
   getAgentLiveActivities,
@@ -43,6 +50,7 @@ import {
 } from "./agentLiveActivity";
 import { resolveCloudPublicConfig } from "../cloud/publicConfig";
 import { supportsAgentAwarenessPush } from "./capabilities";
+import { liveActivityEnvironmentAtom } from "./liveActivityEnvironment";
 import { makeRelayDeviceRegistrationRequest, resolveApsEnvironment } from "./registrationPayload";
 
 const REMOTE_ACTIVITY_REGISTRATION_RETRY_MS = 15_000;
@@ -61,6 +69,7 @@ const AgentAwarenessOperation = Schema.Literals([
   "list-active-live-activities",
   "load-live-activity-prime-preferences",
   "prime-live-activity",
+  "clear-registration-record",
 ]);
 
 export class AgentAwarenessOperationError extends Schema.TaggedError<AgentAwarenessOperationError>()(
@@ -75,15 +84,37 @@ export class AgentAwarenessOperationError extends Schema.TaggedError<AgentAwaren
   }
 }
 
-// ActivityKit returns new wrappers per id; serialize by id to prevent stale-token registration.
-const activityPushTokenLocks = new Map<string, Semaphore.Semaphore>();
+export type AgentAwarenessRegistrationError =
+  | AgentAwarenessOperationError
+  | ManagedRelay.ManagedRelayClientError;
+
+export type AgentAwarenessRegistrationServices =
+  | ManagedRelay.ManagedRelayClient
+  | MobileStorage.MobileStorage
+  | MobilePreferencesStore;
+
+// The relay stores one token per device, even when the replacement card has a new ID.
+const activityPushTokenLock = Semaphore.makeUnsafe(1);
+const observedActivityIds = new Set<string>();
+// Once the device is registered, local work can arm a card even if its snapshot needs a retry.
+let pendingFilterChange: Promise<void> | "snapshot" | null = null;
 // Each accepted registration replays the relay aggregate, repairing drifted or orphaned activities.
 const ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS = 60_000;
 // Match the relay's STALE_AFTER_SECONDS so activities expire even if registration fails.
 const LIVE_ACTIVITY_STALE_AFTER_MS = 10 * 60_000;
 const liveActivityStaleDate = () => new Date(Date.now() + LIVE_ACTIVITY_STALE_AFTER_MS);
 const registeredActivityPushTokens = new Map<string, number>();
+// Order refreshes before any token waits so an old card can't supersede its replacement.
+let activityRefreshes = 0;
+let stopEnvironmentListener: (() => void) | null = null;
+// Keep the card's scope across provider remounts, even if preferences are still loading.
+let activityEnvironment: EnvironmentId | null | undefined;
+let provisionalFilter = false;
+
 let androidDeviceReplayedAt: number | null = null;
+let lastNativePushToken: string | null = null;
+let registeredWithPushToken = false;
+let nativePushTokenRotations = 0;
 let pushTokenSubscription: { remove: () => void } | null = null;
 let appStateSubscription: { remove: () => void } | null = null;
 
@@ -91,11 +122,24 @@ export type AgentAwarenessRegistrationStatus = "unknown" | "pending" | "register
 let registrationStatus: AgentAwarenessRegistrationStatus = "unknown";
 const registrationStatusListeners = new Set<() => void>();
 
-function setRegistrationStatus(next: AgentAwarenessRegistrationStatus): void {
-  if (registrationStatus === next) {
+function selectedEnvironment(preferences?: Preferences | null) {
+  const current = appAtomRegistry.get(liveActivityEnvironmentAtom);
+  if (current !== undefined) return current;
+  return liveActivityEnvironmentId(
+    preferences?.threadListFilters?.environmentId,
+    appAtomRegistry.get(environmentCatalog.catalogValueAtom),
+  );
+}
+
+function setRegistrationStatus(
+  next: AgentAwarenessRegistrationStatus,
+  withPushToken = registeredWithPushToken,
+): void {
+  if (registrationStatus === next && registeredWithPushToken === withPushToken) {
     return;
   }
   registrationStatus = next;
+  registeredWithPushToken = withPushToken;
   for (const listener of registrationStatusListeners) {
     listener();
   }
@@ -103,6 +147,12 @@ function setRegistrationStatus(next: AgentAwarenessRegistrationStatus): void {
 
 export function getAgentAwarenessRegistrationStatus(): AgentAwarenessRegistrationStatus {
   return registrationStatus;
+}
+
+// Live Activities use their own push tokens, so device registration alone does not mean
+// the relay can deliver notifications.
+export function agentAwarenessNotificationsReady(): boolean {
+  return registrationStatus === "registered" && registeredWithPushToken;
 }
 
 export function subscribeAgentAwarenessRegistrationStatus(listener: () => void): () => void {
@@ -115,6 +165,9 @@ let activeLiveActivityRegistrationRetry: ReturnType<typeof setTimeout> | null = 
 let relayTokenProvider: (() => Promise<string | null>) | null = null;
 let relayTokenProviderIdentity: string | null = null;
 let deviceRegistrationGeneration = 0;
+// Queued, settings and Live Activity registrations each read preferences, then send. Holding one
+// permit from read to send keeps an older read from reaching the relay after a newer one.
+let deviceRegistrationSendLock = Semaphore.makeUnsafe(1);
 let activeDeviceRegistration: {
   readonly input: DeviceRegistrationInput;
   operation: Promise<void>;
@@ -130,6 +183,8 @@ interface DeviceRegistrationInput {
 
 interface RegisterDeviceInput extends DeviceRegistrationInput {
   readonly preferencesOverride?: Partial<Preferences>;
+  /** Send even when the saved record matches, because the relay reported the device missing. */
+  readonly force?: boolean;
 }
 
 function mergeAgentAwarenessRegistrationPreferences(
@@ -175,15 +230,24 @@ export function setAgentAwarenessRelayTokenProvider(
     if (relayTokenProviderIdentity && identity !== relayTokenProviderIdentity) {
       clearAndroidAgentNotifications();
     }
+    if (provider) {
+      publishWidget({ kind: "loading" });
+    }
     androidDeviceReplayedAt = null;
     deviceRegistrationGeneration++;
     activeDeviceRegistration = null;
     pendingDeviceRegistration = null;
     registeredActivityPushTokens.clear();
+    observedActivityIds.clear();
   }
   relayTokenProvider = provider;
   relayTokenProviderIdentity = provider ? (identity ?? null) : null;
   if (!provider) {
+    stopEnvironmentListener?.();
+    stopEnvironmentListener = null;
+    activityEnvironment = undefined;
+    provisionalFilter = false;
+    pendingFilterChange = null;
     clearAndroidAgentNotifications();
     pushTokenSubscription?.remove();
     pushTokenSubscription = null;
@@ -194,7 +258,8 @@ export function setAgentAwarenessRelayTokenProvider(
       activeLiveActivityRegistrationRetry = null;
     }
     // Signed-out activities would be orphaned because the relay can no longer update or end them.
-    endLocalLiveActivities("live activity cleanup after cloud sign-out failed");
+    void endLocalLiveActivities("live activity cleanup after cloud sign-out failed");
+    publishWidget({ kind: "signed-out" });
     setRegistrationStatus("unknown");
     void clearAgentAwarenessRegistrationRecord().catch((error: unknown) => {
       logRegistrationError("clear registration record on sign-out failed", error);
@@ -203,10 +268,34 @@ export function setAgentAwarenessRelayTokenProvider(
   }
   ensurePushTokenListener();
   ensureAppStateListener();
+  if (canRegisterRemoteLiveActivities() && !stopEnvironmentListener) {
+    const current = appAtomRegistry.get(liveActivityEnvironmentAtom);
+    if (activityEnvironment === undefined) activityEnvironment = current ?? null;
+    const applyFilter = (next: EnvironmentId | null | undefined) => {
+      if (next === undefined || (next === activityEnvironment && !provisionalFilter)) return false;
+      provisionalFilter = false;
+      activityEnvironment = next;
+      activityRefreshes++;
+      observedActivityIds.clear();
+      pendingFilterChange = endLocalLiveActivities("live activity filter cleanup failed");
+      return true;
+    };
+    applyFilter(current);
+    stopEnvironmentListener = appAtomRegistry.subscribe(liveActivityEnvironmentAtom, (next) => {
+      if (!applyFilter(next)) return;
+      runRegistrationInBackground(
+        refreshActiveLiveActivityRemoteRegistration(),
+        "live activity filter refresh failed",
+      );
+    });
+  }
+  // Not after launch: it can create the card, which iOS allows only while the app is open.
   runRegistrationInBackground(
     refreshActiveLiveActivityRemoteRegistration(),
     "active live activity registration after cloud sign-in failed",
   );
+  // A pending filter refresh registers the device itself before reading the replacement card.
+  if (pendingFilterChange && pendingFilterChange !== "snapshot") return;
   if (isExistingIdentity) {
     if (registrationStatus !== "registered") {
       enqueueDeviceRegistration({}, "device registration retry after cloud session refresh failed");
@@ -218,6 +307,8 @@ export function setAgentAwarenessRelayTokenProvider(
 
 // Provider remounts retain a valid relay registration; teardown must preserve it and lock-screen activities.
 export function releaseAgentAwarenessRelayTokenProvider(): void {
+  stopEnvironmentListener?.();
+  stopEnvironmentListener = null;
   relayTokenProvider = null;
   relayTokenProviderIdentity = null;
   deviceRegistrationGeneration++;
@@ -246,7 +337,7 @@ function iosMajorVersion(): number {
 const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushTokenRegistration")(
   function* (observedPushToken?: string) {
     if (!canRegisterPushNotifications() || !supportsAgentAwarenessPush()) {
-      return { notificationsEnabled: false, pushToken: null };
+      return { notificationsEnabled: false, pushToken: null, notificationPermissionGranted: false };
     }
     const permissions = yield* Effect.tryPromise({
       try: () => Notifications.getPermissionsAsync(),
@@ -256,12 +347,35 @@ const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushToke
           cause,
         }),
     });
-    if (!permissions.granted) {
-      return { notificationsEnabled: false, pushToken: null };
+    // Android FCM data delivery is independent of notification presentation permission.
+    if (!permissions.granted && Platform.OS !== "android") {
+      return { notificationsEnabled: false, pushToken: null, notificationPermissionGranted: false };
     }
+    const alertsEnabled =
+      permissions.granted &&
+      (Platform.OS === "android" && Number(Platform.Version) >= 26
+        ? yield* Effect.tryPromise({
+            try: () => Notifications.getNotificationChannelAsync("agent-alerts"),
+            catch: (cause) =>
+              new AgentAwarenessOperationError({
+                operation: "read-notification-permissions",
+                cause,
+              }),
+          }).pipe(
+            Effect.map((channel) => channel?.importance !== Notifications.AndroidImportance.NONE),
+            Effect.orElseSucceed(() => false),
+          )
+        : true);
     if (observedPushToken) {
-      return { notificationsEnabled: true, pushToken: observedPushToken };
+      lastNativePushToken = observedPushToken;
+      nativePushTokenRotations++;
+      return {
+        notificationsEnabled: alertsEnabled,
+        pushToken: observedPushToken,
+        notificationPermissionGranted: permissions.granted,
+      };
     }
+    const rotationsBeforeLookup = nativePushTokenRotations;
     const token = yield* Effect.tryPromise({
       try: () => Notifications.getDevicePushTokenAsync(),
       catch: (cause) =>
@@ -277,11 +391,21 @@ const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushToke
       ),
       Effect.orElseSucceed(() => null),
     );
-    const pushToken =
+    const lookedUpPushToken =
       token?.type === Platform.OS && typeof token.data === "string" && token.data.trim().length > 0
         ? token.data.trim()
         : null;
-    return { notificationsEnabled: pushToken !== null, pushToken };
+    // A rotation observed while this lookup ran is newer than what the lookup returned.
+    if (lookedUpPushToken && rotationsBeforeLookup === nativePushTokenRotations) {
+      lastNativePushToken = lookedUpPushToken;
+    }
+    const pushToken = lastNativePushToken;
+    // A missing token must not disable notifications the relay accepted.
+    return {
+      notificationsEnabled: alertsEnabled,
+      pushToken,
+      notificationPermissionGranted: permissions.granted,
+    };
   },
 );
 
@@ -311,6 +435,7 @@ function registrationSignature(body: RelayDeviceRegistrationRequest): string {
     body.androidApiLevel,
     body.preferences.notificationsEnabled,
     body.preferences.liveActivitiesEnabled,
+    body.preferences.liveActivityEnvironmentId ?? "",
     body.preferences.notifyOnApproval,
     body.preferences.notifyOnInput,
     body.preferences.notifyOnCompletion,
@@ -321,7 +446,8 @@ function registrationSignature(body: RelayDeviceRegistrationRequest): string {
 const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWithRelay")(function* (
   body: RelayDeviceRegistrationRequest,
   expectedGeneration: number,
-): Effect.fn.Return<void, unknown, ManagedRelay.ManagedRelayClient> {
+  force = false,
+): Effect.fn.Return<void, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
   if (expectedGeneration !== deviceRegistrationGeneration) {
     return;
   }
@@ -340,10 +466,11 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
   }
 
   const identity = relayTokenProviderIdentity ?? "";
-  const persisted = yield* Effect.tryPromise({
-    try: () => loadAgentAwarenessRegistrationRecord(),
-    catch: (cause) => cause,
-  }).pipe(Effect.orElseSucceed(() => null));
+  const storage = yield* MobileStorage.MobileStorage;
+  // undefined: the record could not be read, so it may still hold an older signature.
+  const persisted = yield* storage.loadAgentAwarenessRegistrationRecord.pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
   if (expectedGeneration !== deviceRegistrationGeneration) {
     // Signed out while the record loaded — do not resurrect the cleared
     // record or report the previous account's registration as current.
@@ -354,20 +481,36 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
   // Android registration also silently replays the current card. Collapse
   // foreground bursts, but repair missed pushes on cold start or a return
   // after time away, just like re-registering an iOS activity token.
+  const now = yield* Clock.currentTimeMillis;
   const needsAndroidReplay =
     body.platform === "android" &&
     (androidDeviceReplayedAt === null ||
-      Date.now() - androidDeviceReplayedAt >= ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS);
+      now - androidDeviceReplayedAt >= ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS);
   if (
+    !force &&
     persisted &&
     persisted.identity === identity &&
     persisted.signature === signature &&
     !needsAndroidReplay
   ) {
-    setRegistrationStatus("registered");
+    setRegistrationStatus("registered", Boolean(payload.pushToken));
     return;
   }
 
+  if (persisted === undefined || (persisted && persisted.signature !== signature)) {
+    // The relay can commit a send whose response is lost, so the saved record may no longer be
+    // what it holds. Sending without clearing it could later skip a needed send.
+    yield* storage.clearAgentAwarenessRegistrationRecord.pipe(
+      Effect.catch((cause) =>
+        expectedGeneration === deviceRegistrationGeneration
+          ? Effect.fail(
+              new AgentAwarenessOperationError({ operation: "clear-registration-record", cause }),
+            )
+          : Effect.void,
+      ),
+    );
+    if (expectedGeneration !== deviceRegistrationGeneration) return;
+  }
   const client = yield* ManagedRelay.ManagedRelayClient;
   yield* client.registerDevice({
     clerkToken: token,
@@ -379,15 +522,14 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
     // stale success must not overwrite either.
     return;
   }
-  if (body.platform === "android") androidDeviceReplayedAt = Date.now();
-  setRegistrationStatus("registered");
-  yield* Effect.promise(() =>
-    saveAgentAwarenessRegistrationRecord({
-      identity,
-      signature,
-    }).catch((error: unknown) => {
-      logRegistrationError("persist registration record failed", error);
-    }),
+  if (body.platform === "android") androidDeviceReplayedAt = yield* Clock.currentTimeMillis;
+  setRegistrationStatus("registered", Boolean(payload.pushToken));
+  yield* storage.saveAgentAwarenessRegistrationRecord({ identity, signature }).pipe(
+    Effect.catch((error) =>
+      Effect.sync(() => {
+        logRegistrationError("persist registration record failed", error);
+      }),
+    ),
   );
 });
 
@@ -395,7 +537,7 @@ const unregisterDeviceWithRelay = Effect.fn("remoteRegistration.unregisterDevice
   function* (input: {
     readonly deviceId: string;
     readonly tokenProvider: () => Promise<string | null>;
-  }): Effect.fn.Return<void, unknown, ManagedRelay.ManagedRelayClient> {
+  }): Effect.fn.Return<void, AgentAwarenessRegistrationError, ManagedRelay.ManagedRelayClient> {
     if (!readRelayConfig()) return;
     const token = yield* Effect.tryPromise({
       try: input.tokenProvider,
@@ -441,34 +583,41 @@ export function armAgentAwarenessLiveActivityForLocalWork(input: {
       if (preferences?.liveActivitiesEnabled === false) {
         return;
       }
-      armAgentAwarenessLiveActivityForLocalWorkNow(input);
+      void armAgentAwarenessLiveActivityForLocalWorkNow(input, preferences);
     });
 }
 
-function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
-  readonly threadTitle: string;
-  readonly projectTitle: string;
-}): void {
+async function armAgentAwarenessLiveActivityForLocalWorkNow(
+  input: {
+    readonly environmentId: EnvironmentId;
+    readonly threadTitle: string;
+    readonly projectTitle: string;
+  },
+  preferences: Preferences | null,
+): Promise<void> {
   try {
-    if (getAgentLiveActivities().length > 0) {
+    const m = await getMessages();
+    const filter = selectedEnvironment(preferences);
+    if ((filter && filter !== input.environmentId) || getAgentLiveActivities().length > 0) {
       return;
     }
     const nowIso = new Date(Date.now()).toISOString();
     const activity = startAgentLiveActivity(
       {
+        text: agentActivityText(1, m),
         title: "T3 Code",
-        subtitle: "Agent work in progress",
+        subtitle: m(msg("Agent work in progress")),
         activeCount: 1,
         updatedAt: nowIso,
         activities: [
           {
-            environmentId: "",
+            environmentId: input.environmentId,
             threadId: "",
             projectTitle: input.projectTitle,
             threadTitle: input.threadTitle,
             modelTitle: "",
             phase: "starting",
-            status: "Connecting",
+            status: m(msg({ context: "agent status" })`Connecting`),
             updatedAt: nowIso,
             deepLink: "/",
           },
@@ -488,19 +637,24 @@ function armAgentAwarenessLiveActivityForLocalWorkNow(input: {
   }
 }
 
-const readAgentActivitySnapshot: () => Effect.Effect<
+const readAgentActivitySnapshot: (
+  environmentId: EnvironmentId | null,
+) => Effect.Effect<
   RelayAgentActivitySnapshotResponse | null,
   never,
   ManagedRelay.ManagedRelayClient
 > = Effect.fn("remoteRegistration.readAgentActivitySnapshot")(
-  function* () {
+  function* (environmentId) {
     if (!readRelayConfig()) return null;
     const token = yield* relayToken("read-live-activity-registration-relay-token");
     if (!token) {
       return null;
     }
     const client = yield* ManagedRelay.ManagedRelayClient;
-    return yield* client.getAgentActivitySnapshot({ clerkToken: token });
+    return yield* client.getAgentActivitySnapshot({
+      clerkToken: token,
+      ...(environmentId ? { liveActivityEnvironmentId: environmentId } : {}),
+    });
   },
   Effect.catch((error) =>
     Effect.sync(() => {
@@ -513,7 +667,7 @@ const readAgentActivitySnapshot: () => Effect.Effect<
 const registerLiveActivityWithRelay = Effect.fn("remoteRegistration.registerLiveActivityWithRelay")(
   function* (
     body: RelayLiveActivityRegistrationRequest,
-  ): Effect.fn.Return<boolean, unknown, ManagedRelay.ManagedRelayClient> {
+  ): Effect.fn.Return<boolean, AgentAwarenessRegistrationError, ManagedRelay.ManagedRelayClient> {
     if (!readRelayConfig()) return false;
     const token = yield* relayToken("read-live-activity-registration-relay-token");
     if (!token) {
@@ -540,8 +694,8 @@ function logRegistrationError(context: string, error: unknown): void {
   });
 }
 
-function runRegistrationInBackground(
-  operation: Effect.Effect<unknown, unknown, ManagedRelay.ManagedRelayClient>,
+function runRegistrationInBackground<E>(
+  operation: Effect.Effect<unknown, E, AgentAwarenessRegistrationServices>,
   context: string,
 ): void {
   void (async () => {
@@ -586,12 +740,15 @@ function startPendingDeviceRegistration(): void {
   };
   activeDeviceRegistration = registration;
   registration.operation = (async () => {
+    // The relay still has the registration from the last launch.
+    await whenLaunchQuiet();
     const result = await settleAsyncResult(() =>
       runtime.runPromiseExit(registerDevice(next.input, generation)),
     );
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       // Refresh failures leave the relay's accepted registration intact; preserve registered status.
-      if (registrationStatus !== "registered") {
+      // A sign-out or account switch meanwhile owns the status, so an obsolete run leaves it alone.
+      if (generation === deviceRegistrationGeneration && registrationStatus !== "registered") {
         setRegistrationStatus("failed");
       }
       logRegistrationError(next.context, squashAtomCommandFailure(result));
@@ -623,75 +780,90 @@ function enqueueDeviceRegistration(input: DeviceRegistrationInput, context: stri
 const registerDevice = Effect.fn("remoteRegistration.registerDevice")(function* (
   input: RegisterDeviceInput = {},
   expectedGeneration = deviceRegistrationGeneration,
-): Effect.fn.Return<void, unknown, ManagedRelay.ManagedRelayClient> {
+): Effect.fn.Return<void, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
   if (!canRegisterPushNotifications()) {
     return;
   }
 
-  const [deviceId, storedPreferences] = yield* Effect.all([
-    Effect.tryPromise({
-      try: () => loadOrCreateAgentAwarenessDeviceId(),
-      catch: (cause) =>
+  const storage = yield* MobileStorage.MobileStorage;
+  const preferencesStore = yield* MobilePreferencesStore;
+  const deviceId = yield* storage.loadOrCreateAgentAwarenessDeviceId.pipe(
+    Effect.mapError(
+      (cause) =>
         new AgentAwarenessOperationError({
           operation: "load-device-registration-identifier",
           cause,
         }),
-    }),
-    Effect.tryPromise({
-      try: () => loadPreferences(),
-      catch: (cause) =>
-        new AgentAwarenessOperationError({
-          operation: "load-device-registration-preferences",
-          cause,
-        }),
-    }),
-  ]);
-  const preferences = mergeAgentAwarenessRegistrationPreferences(
-    storedPreferences,
-    input.preferencesOverride,
+    ),
   );
   if (expectedGeneration !== deviceRegistrationGeneration) return;
-  if (relayTokenProvider && relayTokenProviderIdentity) {
-    configureAndroidAgentNotifications(
-      deviceId,
-      relayTokenProviderIdentity,
-      preferences.liveActivitiesEnabled !== false,
-    );
-  }
   const pushTokenRegistration = yield* nativePushTokenRegistration(input?.observedPushToken);
   const bundleId =
     Platform.OS === "android"
       ? Constants.expoConfig?.android?.package?.trim()
       : Constants.expoConfig?.ios?.bundleIdentifier?.trim();
-  yield* registerDeviceWithRelay(
-    makeRelayDeviceRegistrationRequest({
-      deviceId,
-      label:
-        Constants.deviceName?.trim() ||
-        (Platform.OS === "android" ? "Android device" : "iOS device"),
-      ...(Platform.OS === "android"
-        ? { platform: "android" as const, androidApiLevel: Number(Platform.Version) }
-        : { platform: "ios" as const, iosMajorVersion: iosMajorVersion() }),
-      appVersion: Constants.expoConfig?.version,
-      ...(bundleId ? { bundleId } : {}),
-      ...(Platform.OS === "ios"
-        ? { apsEnvironment: resolveApsEnvironment(Constants.expoConfig?.extra?.appVariant) }
-        : {}),
-      ...(pushTokenRegistration.pushToken ? { pushToken: pushTokenRegistration.pushToken } : {}),
-      notificationsEnabled: pushTokenRegistration.notificationsEnabled,
-      preferences,
+  yield* deviceRegistrationSendLock.withPermit(
+    Effect.gen(function* () {
+      const storedPreferences = yield* preferencesStore.load.pipe(
+        Effect.mapError(
+          (cause) =>
+            new AgentAwarenessOperationError({
+              operation: "load-device-registration-preferences",
+              cause,
+            }),
+        ),
+      );
+      const preferences = mergeAgentAwarenessRegistrationPreferences(
+        storedPreferences,
+        input.preferencesOverride,
+      );
+      if (expectedGeneration !== deviceRegistrationGeneration) return;
+      if (relayTokenProvider && relayTokenProviderIdentity) {
+        configureAndroidAgentNotifications(
+          deviceId,
+          relayTokenProviderIdentity,
+          preferences.liveActivitiesEnabled !== false,
+        );
+      }
+      const environmentId = canRegisterRemoteLiveActivities()
+        ? selectedEnvironment(preferences)
+        : null;
+      // A saved ID can be sent before either atom loads. Reconcile even if it resolves to null.
+      if (environmentId && appAtomRegistry.get(liveActivityEnvironmentAtom) === undefined) {
+        provisionalFilter = true;
+      }
+      yield* registerDeviceWithRelay(
+        makeRelayDeviceRegistrationRequest({
+          deviceId,
+          liveActivityEnvironmentId: environmentId,
+          label:
+            Constants.deviceName?.trim() ||
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- device label stored on the relay and shown to every client
+            (Platform.OS === "android" ? "Android device" : "iOS device"),
+          ...(Platform.OS === "android"
+            ? {
+                platform: "android" as const,
+                androidApiLevel: Number(Platform.Version),
+                notificationPermissionGranted: pushTokenRegistration.notificationPermissionGranted,
+              }
+            : { platform: "ios" as const, iosMajorVersion: iosMajorVersion() }),
+          appVersion: Constants.expoConfig?.version,
+          ...(bundleId ? { bundleId } : {}),
+          ...(Platform.OS === "ios"
+            ? { apsEnvironment: resolveApsEnvironment(Constants.expoConfig?.extra?.appVariant) }
+            : {}),
+          ...(pushTokenRegistration.pushToken
+            ? { pushToken: pushTokenRegistration.pushToken }
+            : {}),
+          notificationsEnabled: pushTokenRegistration.notificationsEnabled,
+          preferences,
+        }),
+        expectedGeneration,
+        input.force,
+      );
     }),
-    expectedGeneration,
   );
 });
-
-function registerDeviceForCurrentUser(): Effect.Effect<
-  void,
-  unknown,
-  ManagedRelay.ManagedRelayClient
-> {
-  return registerDevice(undefined);
-}
 
 function ensurePushTokenListener(): void {
   if (pushTokenSubscription || !canRegisterPushNotifications()) {
@@ -729,6 +901,15 @@ function ensureAppStateListener(): void {
   });
 }
 
+function publishWidget(source: AgentActivityWidgetSource): void {
+  if (!canRegisterRemoteLiveActivities()) {
+    return;
+  }
+  publishAgentActivityWidget(source).catch((error: unknown) => {
+    logRegistrationError("agent activity widget publish failed", error);
+  });
+}
+
 // Binaries built before the native dismissEnded method throw here.
 function dismissEndedLocalLiveActivities(): void {
   try {
@@ -738,14 +919,14 @@ function dismissEndedLocalLiveActivities(): void {
   }
 }
 
-function endLocalLiveActivities(context: string): void {
+async function endLocalLiveActivities(context: string): Promise<void> {
   if (!canRegisterRemoteLiveActivities()) {
     return;
   }
   dismissEndedLocalLiveActivities();
   try {
     for (const activity of getAgentLiveActivities()) {
-      activity.end("immediate").catch((error: unknown) => {
+      await activity.end("immediate").catch((error: unknown) => {
         logRegistrationError(context, error);
       });
     }
@@ -757,36 +938,46 @@ function endLocalLiveActivities(context: string): void {
 export function refreshAgentAwarenessRegistration(): Effect.Effect<
   void,
   never,
-  ManagedRelay.ManagedRelayClient
+  AgentAwarenessRegistrationServices
 > {
-  return registerDeviceForCurrentUser().pipe(
-    Effect.catch((error) =>
-      Effect.sync(() => {
-        if (registrationStatus !== "registered") {
-          setRegistrationStatus("failed");
-        }
-        logRegistrationError("device registration refresh failed", error);
-      }),
-    ),
-  );
+  return Effect.suspend(() => {
+    const generation = deviceRegistrationGeneration;
+    return registerDevice(undefined, generation).pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          if (generation === deviceRegistrationGeneration && registrationStatus !== "registered") {
+            setRegistrationStatus("failed");
+          }
+          logRegistrationError("device registration refresh failed", error);
+        }),
+      ),
+    );
+  });
 }
 
 export function updateAgentAwarenessRegistrationPreferences(
   preferencesOverride: Partial<Preferences>,
-): Effect.Effect<void, unknown, ManagedRelay.ManagedRelayClient> {
-  return registerDevice({ preferencesOverride }).pipe(
-    Effect.tapError((error) =>
-      Effect.sync(() => {
-        if (registrationStatus !== "registered") {
-          setRegistrationStatus("failed");
-        }
-        logRegistrationError("device preference registration refresh failed", error);
-      }),
-    ),
-  );
+): Effect.Effect<void, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
+  return Effect.suspend(() => {
+    const generation = deviceRegistrationGeneration;
+    return registerDevice({ preferencesOverride }, generation).pipe(
+      Effect.tapError((error) =>
+        Effect.sync(() => {
+          if (generation === deviceRegistrationGeneration && registrationStatus !== "registered") {
+            setRegistrationStatus("failed");
+          }
+          logRegistrationError("device preference registration refresh failed", error);
+        }),
+      ),
+    );
+  });
 }
 
 export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
+  stopEnvironmentListener?.();
+  stopEnvironmentListener = null;
+  activityEnvironment = undefined;
+  provisionalFilter = false;
   pushTokenSubscription?.remove();
   pushTokenSubscription = null;
   appStateSubscription?.remove();
@@ -798,29 +989,37 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   relayTokenProvider = null;
   relayTokenProviderIdentity = null;
   deviceRegistrationGeneration++;
+  deviceRegistrationSendLock = Semaphore.makeUnsafe(1);
   activeDeviceRegistration = null;
   pendingDeviceRegistration = null;
   registrationStatus = "unknown";
+  registeredWithPushToken = false;
   androidDeviceReplayedAt = null;
+  lastNativePushToken = null;
+  nativePushTokenRotations = 0;
   registrationStatusListeners.clear();
   registeredActivityPushTokens.clear();
-  activityPushTokenLocks.clear();
+  observedActivityIds.clear();
+  pendingFilterChange = null;
+  activityRefreshes = 0;
 }
 
 export const unregisterAgentAwarenessDeviceForCurrentUser: (
   tokenProvider: () => Promise<string | null>,
-) => Effect.Effect<void, never, ManagedRelay.ManagedRelayClient> = Effect.fn(
+) => Effect.Effect<void, never, AgentAwarenessRegistrationServices> = Effect.fn(
   "remoteRegistration.unregisterAgentAwarenessDeviceForCurrentUser",
 )(
   function* (tokenProvider: () => Promise<string | null>) {
-    const deviceId = yield* Effect.tryPromise({
-      try: () => loadAgentAwarenessDeviceId(),
-      catch: (cause) =>
-        new AgentAwarenessOperationError({
-          operation: "load-device-unregistration-identifier",
-          cause,
-        }),
-    });
+    const storage = yield* MobileStorage.MobileStorage;
+    const deviceId = yield* storage.loadAgentAwarenessDeviceId.pipe(
+      Effect.mapError(
+        (cause) =>
+          new AgentAwarenessOperationError({
+            operation: "load-device-unregistration-identifier",
+            cause,
+          }),
+      ),
+    );
     if (!deviceId) {
       return;
     }
@@ -837,13 +1036,14 @@ export const registerLiveActivityPushToken = Effect.fn(
   "remoteRegistration.registerLiveActivityPushToken",
 )(function* (input: {
   readonly activity: LiveActivity<AgentActivityProps>;
-}): Effect.fn.Return<boolean, unknown, ManagedRelay.ManagedRelayClient> {
+}): Effect.fn.Return<boolean, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
   if (!canRegisterRemoteLiveActivities()) {
     return false;
   }
 
-  const lock = observeLiveActivityPushTokens(input.activity);
-  return yield* lock.withPermit(
+  const activityId = input.activity.getId();
+  observeLiveActivityPushTokens(input.activity);
+  return yield* activityPushTokenLock.withPermit(
     Effect.gen(function* () {
       const activityPushToken = yield* Effect.tryPromise({
         try: () => input.activity.getPushToken(),
@@ -857,53 +1057,74 @@ export const registerLiveActivityPushToken = Effect.fn(
         return false;
       }
 
-      return yield* registerLiveActivityPushTokenValue({ activityPushToken });
+      return yield* registerLiveActivityPushTokenValue({ activityId, activityPushToken });
     }),
   );
 });
 
 // Observe every token replacement: the relay otherwise keeps pushing to the old token until APNs rejects it.
-function observeLiveActivityPushTokens(
-  activity: LiveActivity<AgentActivityProps>,
-): Semaphore.Semaphore {
+function observeLiveActivityPushTokens(activity: LiveActivity<AgentActivityProps>): void {
   const activityId = activity.getId();
-  const existing = activityPushTokenLocks.get(activityId);
-  if (existing) return existing;
-  const lock = Semaphore.makeUnsafe(1);
-  activityPushTokenLocks.set(activityId, lock);
+  if (observedActivityIds.has(activityId)) return;
+  observedActivityIds.add(activityId);
   activity.addPushTokenListener((event) => {
     if (!event.pushToken) return;
     runRegistrationInBackground(
-      lock.withPermit(registerLiveActivityPushTokenValue({ activityPushToken: event.pushToken })),
+      activityPushTokenLock.withPermit(
+        registerLiveActivityPushTokenValue({ activityId, activityPushToken: event.pushToken }),
+      ),
       "live activity token listener registration failed",
     );
   });
-  return lock;
 }
 
 const registerLiveActivityPushTokenValue = Effect.fn(
   "remoteRegistration.registerLiveActivityPushTokenValue",
 )(function* (input: {
+  readonly activityId: string;
   readonly activityPushToken: string;
-}): Effect.fn.Return<boolean, unknown, ManagedRelay.ManagedRelayClient> {
+}): Effect.fn.Return<boolean, AgentAwarenessRegistrationError, AgentAwarenessRegistrationServices> {
+  if (pendingFilterChange && pendingFilterChange !== "snapshot") return false;
+  if (!observedActivityIds.has(input.activityId)) return false;
   const acceptedAt = registeredActivityPushTokens.get(input.activityPushToken);
-  if (acceptedAt !== undefined && Date.now() - acceptedAt < ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS) {
+  if (
+    acceptedAt !== undefined &&
+    (yield* Clock.currentTimeMillis) - acceptedAt < ACTIVITY_TOKEN_REREGISTER_INTERVAL_MS
+  ) {
     return true;
   }
-  const deviceId = yield* Effect.tryPromise({
-    try: () => loadOrCreateAgentAwarenessDeviceId(),
-    catch: (cause) =>
-      new AgentAwarenessOperationError({
-        operation: "load-live-activity-registration-identifier",
-        cause,
-      }),
-  });
-  const registered = yield* registerLiveActivityWithRelay({
+  const generation = deviceRegistrationGeneration;
+  const storage = yield* MobileStorage.MobileStorage;
+  const deviceId = yield* storage.loadOrCreateAgentAwarenessDeviceId.pipe(
+    Effect.mapError(
+      (cause) =>
+        new AgentAwarenessOperationError({
+          operation: "load-live-activity-registration-identifier",
+          cause,
+        }),
+    ),
+  );
+  const register = registerLiveActivityWithRelay({
     deviceId,
     activityPushToken: input.activityPushToken,
   });
+  const registered = yield* register.pipe(
+    // The relay pruned this device, so the saved record no longer proves it is registered.
+    // A sign-out or account switch meanwhile must not re-send this token under the new account.
+    Effect.catchIf(ManagedRelay.isDeviceNotRegisteredError, (error) =>
+      generation !== deviceRegistrationGeneration
+        ? Effect.fail(error)
+        : registerDevice({ force: true }, generation).pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                generation === deviceRegistrationGeneration ? register : Effect.fail(error),
+              ),
+            ),
+          ),
+    ),
+  );
   if (registered) {
-    registeredActivityPushTokens.set(input.activityPushToken, Date.now());
+    registeredActivityPushTokens.set(input.activityPushToken, yield* Clock.currentTimeMillis);
   }
   return registered;
 });
@@ -922,12 +1143,54 @@ function scheduleActiveLiveActivityRegistrationRetry(): void {
   }, REMOTE_ACTIVITY_REGISTRATION_RETRY_MS);
 }
 
-const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
+export const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
   "remoteRegistration.refreshActiveLiveActivityRemoteRegistration",
-)(function* (): Effect.fn.Return<void, never, ManagedRelay.ManagedRelayClient> {
+)(function* (): Effect.fn.Return<void, never, AgentAwarenessRegistrationServices> {
   if (!canRegisterRemoteLiveActivities() || !relayTokenProvider) {
     return;
   }
+
+  const generation = deviceRegistrationGeneration;
+  const refresh = ++activityRefreshes;
+  const isCurrent = () =>
+    relayTokenProvider !== null &&
+    deviceRegistrationGeneration === generation &&
+    refresh === activityRefreshes;
+  // A retry must commit the new scope before a replacement card can receive pushes.
+  const change = pendingFilterChange;
+  if (change && change !== "snapshot") {
+    yield* Effect.promise(() => change);
+    if (!isCurrent()) return;
+    const registered = yield* registerDevice(undefined, generation).pipe(
+      Effect.match({
+        onFailure: (error) => {
+          logRegistrationError("live activity filter registration failed", error);
+          return false;
+        },
+        onSuccess: () => registrationStatus === "registered",
+      }),
+    );
+    if (!isCurrent()) return;
+    if (!registered) {
+      scheduleActiveLiveActivityRegistrationRetry();
+      return;
+    }
+    pendingFilterChange = "snapshot";
+  }
+  const environmentId = selectedEnvironment();
+  const refreshWidget = Effect.gen(function* () {
+    if (!isCurrent()) return undefined;
+    const snapshot = yield* readAgentActivitySnapshot(environmentId);
+    if (!isCurrent()) {
+      return undefined;
+    }
+    if (snapshot) {
+      publishWidget({ kind: "snapshot", aggregate: snapshot.aggregate });
+    } else {
+      publishWidget({ kind: "unavailable" });
+    }
+    return { snapshot };
+  });
 
   dismissEndedLocalLiveActivities();
   let activities = yield* Effect.try({
@@ -948,6 +1211,7 @@ const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
 
   // The relay tracks exactly one card per device; if concurrent arming ever
   // produced extras, end them so only one keeps receiving updates.
+  const hadActivities = activities.length > 0;
   if (activities.length > 1) {
     for (const extra of activities.slice(1)) {
       extra.end("immediate").catch((error: unknown) => {
@@ -961,31 +1225,58 @@ const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
   // update token can be observed and registered immediately — the relay never
   // remote-starts one (background push-to-start wakes proved too unreliable
   // to hand the token over).
-  if (activities.length === 0) {
-    const preferences = yield* Effect.tryPromise({
-      try: () => loadPreferences(),
-      catch: (cause) =>
-        new AgentAwarenessOperationError({
-          operation: "load-live-activity-prime-preferences",
-          cause,
-        }),
-    }).pipe(Effect.orElseSucceed(() => null));
-    if (preferences?.liveActivitiesEnabled !== false) {
-      const snapshot = yield* readAgentActivitySnapshot();
-      // The snapshot request yields; an arm-on-send may have created the
-      // card in the meantime. Re-check so two cards are never started.
+  if (hadActivities) {
+    pendingFilterChange = null;
+  } else {
+    const widgetRead = yield* refreshWidget;
+    if (!widgetRead) {
+      return;
+    }
+    const { snapshot } = widgetRead;
+    if (change && !snapshot) {
+      scheduleActiveLiveActivityRegistrationRetry();
+      return;
+    }
+    pendingFilterChange = null;
+    const preferencesStore = yield* MobilePreferencesStore;
+    const preferences = yield* preferencesStore.load.pipe(
+      Effect.mapError(
+        (cause) =>
+          new AgentAwarenessOperationError({
+            operation: "load-live-activity-prime-preferences",
+            cause,
+          }),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+    const m = yield* Effect.promise(() => getMessages());
+    // A sign-out, account switch, or newer read during the preference read
+    // makes this snapshot stale; priming now could bring old rows back.
+    if (!isCurrent()) {
+      return;
+    }
+    const aggregate = environmentId ? snapshot?.liveActivityAggregate : snapshot?.aggregate;
+    if (
+      preferences?.liveActivitiesEnabled !== false &&
+      selectedEnvironment(preferences) === environmentId
+    ) {
+      // The snapshot and preference reads yield; an arm-on-send may have
+      // created the card in the meantime. Re-check so two cards are never started.
       const armedMeanwhile = yield* Effect.try({
         try: () => getAgentLiveActivities(),
         catch: () => [] as ReadonlyArray<LiveActivity<AgentActivityProps>>,
       }).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<LiveActivity<AgentActivityProps>>));
       if (armedMeanwhile.length > 0) {
         activities = [...armedMeanwhile];
-      } else if (snapshot?.aggregate && snapshot.aggregate.activeCount > 0) {
-        const aggregate = snapshot.aggregate;
+      } else if (aggregate && aggregate.activeCount > 0) {
         const primed = yield* Effect.try({
           try: () =>
             startAgentLiveActivity(
               {
+                text: agentActivityText(
+                  Math.max(aggregate.activeCount, aggregate.activities.length),
+                  m,
+                ),
                 title: aggregate.title,
                 subtitle: aggregate.subtitle,
                 activeCount: aggregate.activeCount,
@@ -1026,7 +1317,13 @@ const refreshActiveLiveActivityRemoteRegistration = Effect.fn(
     ),
   );
 
-  if (registrationResults.some(Boolean)) {
+  if (isCurrent() && registrationResults.some(Boolean)) {
     scheduleActiveLiveActivityRegistrationRetry();
+  }
+
+  // An existing card keeps its push token registered without waiting on the
+  // relay; the widget still repaints afterwards.
+  if (hadActivities) {
+    yield* refreshWidget;
   }
 });

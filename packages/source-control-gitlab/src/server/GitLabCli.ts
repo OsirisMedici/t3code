@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
@@ -8,20 +9,34 @@ import * as Schema from "effect/Schema";
 import type * as DateTime from "effect/DateTime";
 
 import {
+  GitRefName,
   TrimmedNonEmptyString,
-  type SourceControlRepositoryVisibility,
+  trimAsciiWhitespace,
+} from "@t3tools/contracts/baseSchemas";
+import type { SourceControlRepositoryVisibility } from "@t3tools/contracts/sourceControl";
+import {
+  VcsProcessExitError,
   type VcsError,
   type VcsProcessExitFailureKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/vcs";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
+import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import {
   decodeGitLabMergeRequestJson,
   decodeGitLabMergeRequestListJson,
+  type NormalizedGitLabMergeRequestRecord,
+  withSourceProjectPath,
 } from "./gitLabMergeRequests.ts";
-import type * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
+import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+const RESOURCE_NOT_FOUND = "GitLab project or resource not found.";
+const isVcsProcessExitError = Schema.is(VcsProcessExitError);
+// GitLab allows ~1M-character descriptions; glab's JSON escaping (`\u003c`) can grow one sixfold.
+const MERGE_REQUEST_LIST_MAX_BYTES = 8_000_000;
 
 const gitLabCliExecutionErrorContext = {
   operation: Schema.Literal("execute"),
@@ -64,7 +79,11 @@ export class GitLabCliAuthenticationError extends Schema.TaggedError<GitLabCliAu
 
 export class GitLabCliRateLimitError extends Schema.TaggedError<GitLabCliRateLimitError>()(
   "GitLabCliRateLimitError",
-  gitLabCliExecutionErrorContext,
+  {
+    ...gitLabCliExecutionErrorContext,
+    /** One endpoint's own limit, such as search; the host still answers other requests. */
+    endpointOnly: Schema.optional(Schema.Boolean),
+  },
 ) {
   get detail(): string {
     return "GitLab API rate limit exceeded.";
@@ -114,12 +133,28 @@ export class GitLabMergeRequestNotFoundError extends Schema.TaggedError<GitLabMe
   }
 }
 
-export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandError>()(
-  "GitLabCliCommandError",
-  gitLabCliExecutionErrorContext,
+export class GitLabCliTimeoutError extends Schema.TaggedError<GitLabCliTimeoutError>()(
+  "GitLabCliTimeoutError",
+  { ...gitLabCliExecutionErrorContext, timeoutMs: Schema.Number },
 ) {
   get detail(): string {
-    return "GitLab CLI command failed.";
+    return `GitLab CLI command timed out after ${this.timeoutMs}ms.`;
+  }
+
+  override get message(): string {
+    return `GitLab CLI failed in ${this.operation}: ${this.detail}`;
+  }
+}
+
+export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandError>()(
+  "GitLabCliCommandError",
+  { ...gitLabCliExecutionErrorContext, userFacingDetail: Schema.optional(Schema.String) },
+) {
+  get detail(): string {
+    // Use the classified failure, never the upstream text, which can include credentials.
+    return isVcsProcessExitError(this.cause) && this.cause.failureKind === "not-found"
+      ? RESOURCE_NOT_FOUND
+      : "GitLab CLI command failed.";
   }
 
   override get message(): string {
@@ -148,12 +183,16 @@ export class GitLabCliCommandError extends Schema.TaggedError<GitLabCliCommandEr
             return new GitLabCliCommandError({ ...context, cause });
         }
       },
-      VcsProcessTimeoutError: (cause) => new GitLabCliCommandError({ ...context, cause }),
+      VcsProcessTimeoutError: (cause) =>
+        new GitLabCliTimeoutError({ ...context, timeoutMs: cause.timeoutMs, cause }),
       VcsProcessStdinWriteError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsProcessOutputReadError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsProcessOutputLimitError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsProcessMissingExitCodeError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsRepositoryDetectionError: (cause) => new GitLabCliCommandError({ ...context, cause }),
+      VcsCheckpointSizeLimitError: (cause) => new GitLabCliCommandError({ ...context, cause }),
+      VcsCheckpointLinkRemovalError: (cause) => new GitLabCliCommandError({ ...context, cause }),
+      VcsCheckpointStorageError: (cause) => new GitLabCliCommandError({ ...context, cause }),
       VcsUnsupportedOperationError: (cause) => new GitLabCliCommandError({ ...context, cause }),
     });
   }
@@ -196,7 +235,12 @@ export class GitLabRepositoryDecodeError extends Schema.TaggedError<GitLabReposi
   "GitLabRepositoryDecodeError",
   {
     ...gitLabCliDecodeErrorContext,
-    operation: Schema.Literals(["getRepositoryCloneUrls", "createRepository", "getDefaultBranch"]),
+    operation: Schema.Literals([
+      "getRepositoryCloneUrls",
+      "createRepository",
+      "getDefaultBranch",
+      "createMergeRequest",
+    ]),
     repository: Schema.optional(Schema.String),
   },
 ) {
@@ -226,16 +270,36 @@ export class GitLabNamespaceDecodeError extends Schema.TaggedError<GitLabNamespa
   }
 }
 
+export class GitLabMergeRequestBodyReadError extends Schema.TaggedError<GitLabMergeRequestBodyReadError>()(
+  "GitLabMergeRequestBodyReadError",
+  {
+    operation: Schema.Literal("createMergeRequest"),
+    command: Schema.Literal("glab"),
+    cwd: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  get detail(): string {
+    return "The merge request description could not be read.";
+  }
+
+  override get message(): string {
+    return `GitLab CLI failed in ${this.operation}: ${this.detail}`;
+  }
+}
+
 export const GitLabCliError = Schema.Union([
   GitLabCliUnavailableError,
   GitLabCliAuthenticationError,
   GitLabCliRateLimitError,
   GitLabMergeRequestNotFoundError,
+  GitLabCliTimeoutError,
   GitLabCliCommandError,
   GitLabMergeRequestListDecodeError,
   GitLabMergeRequestDecodeError,
   GitLabRepositoryDecodeError,
   GitLabNamespaceDecodeError,
+  GitLabMergeRequestBodyReadError,
 ]);
 export type GitLabCliError = typeof GitLabCliError.Type;
 
@@ -267,6 +331,9 @@ export class GitLabCli extends Context.Service<
   {
     readonly execute: (input: {
       readonly cwd: string;
+      readonly host?: string | undefined;
+      /** A host named in the arguments instead of through `host`. See `ENVIRONMENT_TOKEN_VARIABLES`. */
+      readonly callerNamedHost?: string | undefined;
       readonly args: ReadonlyArray<string>;
       readonly timeoutMs?: number;
       /** Keeps sensitive payloads out of argv. */
@@ -274,12 +341,20 @@ export class GitLabCli extends Context.Service<
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
+    /**
+     * The name `glab` saved the login for `host` under, which may leave out its port or be the SSH
+     * alias in the project's own remote.
+     */
+    readonly loginHost: (host: string, cwd: string) => Effect.Effect<string>;
+
     readonly listMergeRequests: (input: {
       readonly cwd: string;
       readonly headSelector: string;
       readonly source?: SourceControlProvider.SourceControlRefSelector;
       readonly state: "open" | "closed" | "merged" | "all";
       readonly limit?: number;
+      /** `group/project` to list from instead of the project glab resolves for the checkout. */
+      readonly repository?: string;
     }) => Effect.Effect<ReadonlyArray<GitLabMergeRequestSummary>, GitLabCliError>;
 
     readonly getMergeRequest: (input: {
@@ -296,6 +371,7 @@ export class GitLabCli extends Context.Service<
       readonly cwd: string;
       readonly repository: string;
       readonly visibility: SourceControlRepositoryVisibility;
+      readonly expectedHost?: string;
     }) => Effect.Effect<GitLabRepositoryCloneUrls, GitLabCliError>;
 
     readonly createMergeRequest: (input: {
@@ -306,7 +382,8 @@ export class GitLabCli extends Context.Service<
       readonly target?: SourceControlProvider.SourceControlRefSelector;
       readonly title: string;
       readonly bodyFile: string;
-    }) => Effect.Effect<void, GitLabCliError>;
+      readonly draft?: boolean;
+    }) => Effect.Effect<GitLabMergeRequestSummary | undefined, GitLabCliError>;
 
     readonly getDefaultBranch: (input: {
       readonly cwd: string;
@@ -320,6 +397,11 @@ export class GitLabCli extends Context.Service<
   }
 >()("@t3tools/source-control-gitlab/server/GitLabCli") {}
 
+// The create-MR endpoint has no draft attribute; GitLab reads the draft marker from the title.
+// Same markers and case rule as glab's `EnsureTitlePrefix`.
+const draftTitle = (title: string) =>
+  /^\s*(?:\[draft\]|\(draft\)|draft:)/i.test(title) ? title : `Draft: ${title}`;
+
 const RawGitLabRepositoryCloneUrlsSchema = Schema.Struct({
   path_with_namespace: TrimmedNonEmptyString,
   web_url: TrimmedNonEmptyString,
@@ -328,8 +410,16 @@ const RawGitLabRepositoryCloneUrlsSchema = Schema.Struct({
 });
 
 const RawGitLabDefaultBranchSchema = Schema.Struct({
-  default_branch: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  default_branch: Schema.optional(Schema.NullOr(GitRefName)),
 });
+
+const decodeGitLabMergeRequestProject = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ id: Schema.Number, path: TrimmedNonEmptyString })),
+);
+
+const decodeGitLabProjectPath = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ path_with_namespace: TrimmedNonEmptyString })),
+);
 
 const RawGitLabNamespaceSchema = Schema.Struct({
   id: Schema.Number,
@@ -344,7 +434,7 @@ const decodeGitLabDefaultBranch = Schema.decodeEffect(
 const decodeGitLabNamespace = Schema.decodeEffect(Schema.fromJsonString(RawGitLabNamespaceSchema));
 
 function normalizeRepositoryCloneUrls(
-  raw: Schema.Schema.Type<typeof RawGitLabRepositoryCloneUrlsSchema>,
+  raw: typeof RawGitLabRepositoryCloneUrlsSchema.Type,
 ): GitLabRepositoryCloneUrls {
   return {
     nameWithOwner: raw.path_with_namespace,
@@ -366,10 +456,15 @@ function stateArgs(state: "open" | "closed" | "merged" | "all"): ReadonlyArray<s
   }
 }
 
+/** glab reads a number with Unicode padding as a branch name. */
+function mergeRequestArgument(reference: string): string {
+  return /^#?(\d+)$/.exec(reference.trim())?.[1] ?? reference;
+}
+
 function normalizeHeadSelector(headSelector: string): string {
-  const trimmed = headSelector.trim();
-  const ownerBranch = /^[^:]+:(.+)$/.exec(trimmed);
-  return ownerBranch?.[1]?.trim() || trimmed;
+  const trimmed = trimAsciiWhitespace(headSelector);
+  const ownerBranch = /^[^:]+:([^\r\n]+)$/.exec(trimmed);
+  return trimAsciiWhitespace(ownerBranch?.[1] ?? "") || trimmed;
 }
 
 function sourceRefName(input: {
@@ -377,12 +472,6 @@ function sourceRefName(input: {
   readonly source?: SourceControlProvider.SourceControlRefSelector;
 }): string {
   return input.source?.refName ?? normalizeHeadSelector(input.headSelector);
-}
-
-function sourceProjectIdentifier(
-  source: SourceControlProvider.SourceControlRefSelector | undefined,
-): string | null {
-  return source?.repository ?? source?.owner ?? null;
 }
 
 function toSummaryWithOptionalUpdatedAt(
@@ -410,35 +499,241 @@ function parseRepositoryPath(repository: string): {
   return { namespacePath, projectPath };
 }
 
-// glab prints a missing project or merge request as a bare 404.
+function parseRepositoryLookup(repository: string): {
+  readonly host: string | null;
+  readonly projectPath: string;
+} {
+  const trimmed = repository.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return { host: null, projectPath: repository };
+  try {
+    const url = new URL(trimmed);
+    const projectPath = decodeURIComponent(url.pathname)
+      .replace(/\/-(?:\/.*)?$/, "")
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/\.git$/, "");
+    return projectPath.length === 0
+      ? { host: null, projectPath: repository }
+      : { host: url.host, projectPath };
+  } catch {
+    return { host: null, projectPath: repository };
+  }
+}
+
+// glab prints GitLab's sentence for an endpoint's own limit, such as search, without the status.
+const isEndpointLimit = (stderr: string) =>
+  stderr.toLowerCase().includes("too many times. try again later");
+
+// glab prints a missing resource as `404 ... Not Found (HTTP 404)`, or just `HTTP 404` when the
+// response has no message, and an expired OAuth login as an `invalid_grant` refresh failure
+// without suggesting `glab auth login`.
+// A bare "404" is not enough: connection errors echo the request URL, which can contain those digits.
 const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind | null => {
   const normalized = stderr.toLowerCase();
-  if (normalized.includes("glab auth login")) return "authentication";
-  if (normalized.includes("not found") || normalized.includes("404")) return "not-found";
+  if (normalized.includes("glab auth login") || normalized.includes("invalid_grant")) {
+    return "authentication";
+  }
+
+  if (isEndpointLimit(stderr)) {
+    return "rate-limited";
+  }
+
+  if (normalized.includes("not found") || normalized.includes("http 404")) {
+    return "not-found";
+  }
+
   return null;
 };
+
+/**
+ * These are the login for glab's default host (GITLAB_HOST, else gitlab.com). glab would use
+ * them for whichever host a command resolves to, so a command for any other host runs without
+ * them and uses that host's own `glab auth login`.
+ */
+const ENVIRONMENT_TOKEN_VARIABLES = ["GITLAB_TOKEN", "GITLAB_ACCESS_TOKEN", "OAUTH_TOKEN"] as const;
+export const WITHOUT_ENVIRONMENT_TOKEN = Object.fromEntries(
+  ENVIRONMENT_TOKEN_VARIABLES.map((name) => [name, ""]),
+);
+
+export const hasEnvironmentToken = (environment: NodeJS.ProcessEnv) =>
+  ENVIRONMENT_TOKEN_VARIABLES.some((name) => environment[name]?.trim());
+
+export const defaultHost = (environment: NodeJS.ProcessEnv) =>
+  hostOf(environment.GITLAB_HOST?.trim() || "gitlab.com");
+
+export const hostOf = (value: string) =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z][a-z0-9+.-]*:\/\//, "")
+    .replace(/\/.*$/, "");
+
+const SavedLogin = Schema.NullishOr(Schema.Record(Schema.String, Schema.Unknown));
+const decodeSavedLogin = Schema.decodeUnknownEffect(SavedLogin);
+const decodeSavedLogins = Schema.decodeUnknownEffect(
+  Schema.Struct({ hosts: Schema.Record(Schema.String, Schema.Unknown) }),
+);
+
+/** `glab auth logout` keeps the entry and its `api_host`, and drops these. */
+const isLoggedIn = (login: typeof SavedLogin.Type) =>
+  Boolean(
+    login?.token ||
+    login?.job_token ||
+    login?.use_keyring === true ||
+    login?.use_keyring === "true",
+  );
 
 /** @public */
 export const make = Effect.gen(function* () {
   const { process } = yield* SourceControlHost.SourceControlHost;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const environment = yield* HostProcess.Environment;
+  const defaultGitLabHost = defaultHost(environment);
+  const defaultHostname = defaultGitLabHost.replace(/:\d+$/, "");
+  const home = yield* HostProcess.HomeDirectory;
+  const platform = yield* HostProcess.Platform;
 
-  const run = (
+  // Where glab looks for its config, in its order. It runs in the checkout, so a relative
+  // folder is a different one there.
+  const platformConfigHome =
+    platform === "darwin"
+      ? `${home}/Library/Application Support`
+      : platform === "win32"
+        ? environment.LOCALAPPDATA || `${home}/AppData/Local`
+        : `${home}/.config`;
+  const systemConfigHomes =
+    environment.XDG_CONFIG_DIRS ||
+    (platform === "darwin"
+      ? `${home}/Library/Preferences:/Library/Application Support:/Library/Preferences`
+      : platform === "win32"
+        ? `${environment.ProgramData};${environment.APPDATA}`
+        : "/etc/xdg");
+  const isFullPath = (directory: string) =>
+    platform === "win32" ? /^(?:[a-z]:[\\/]|\\\\)/i.test(directory) : directory.startsWith("/");
+  const xdgConfigHome = environment.XDG_CONFIG_HOME ?? "";
+  const configDirectories = (
+    environment.GLAB_CONFIG_DIR
+      ? [environment.GLAB_CONFIG_DIR]
+      : [
+          `${home}/.config/glab-cli`,
+          `${isFullPath(xdgConfigHome) ? xdgConfigHome : platformConfigHome}/glab-cli`,
+          ...systemConfigHomes
+            .split(platform === "win32" ? ";" : ":")
+            .map((directory) => `${directory}/glab-cli`),
+        ]
+  ).filter(isFullPath);
+
+  const listRemotes = Effect.fn("GitLabCli.listRemotes")(function* (cwd: string) {
+    const { stdout } = yield* process.run({
+      operation: "GitLabCli.remotes",
+      command: "git",
+      args: ["remote", "-v"],
+      cwd,
+      allowNonZeroExit: true,
+    });
+    return stdout.split("\n").map((line) => {
+      const [name = "", url = ""] = line.trim().split(/\s+/);
+      return { name, url };
+    });
+  });
+
+  // Reads the file because `glab config get` lets GITLAB_API_HOST answer and contacts gitlab.com.
+  // The file holds tokens, so its errors are dropped unread.
+  const loginHost = Effect.fnUntraced(
+    function* (host: string, cwd: string) {
+      const hostname = host.replace(/:\d+$/, "");
+      const usesEnvironmentToken = host === defaultGitLabHost && hasEnvironmentToken(environment);
+      if (usesEnvironmentToken || configDirectories.length === 0) return host;
+      const text = yield* Effect.firstSuccessOf(
+        configDirectories.map((directory) => fileSystem.readFileString(`${directory}/config.yml`)),
+      );
+      const { parse } = yield* Effect.promise(() => import("yaml"));
+      const saved = yield* Effect.try({
+        try: (): unknown => parse(text, { logLevel: "error" }),
+        catch: () => "unreadable config" as const,
+      });
+      const { hosts } = yield* decodeSavedLogins(saved);
+      if (isLoggedIn(yield* decodeSavedLogin(hosts[host]))) return host;
+      if (hostname !== host) {
+        const login = yield* decodeSavedLogin(hosts[hostname]);
+        const reachesHost = typeof login?.api_host === "string" && hostOf(login.api_host) === host;
+        return isLoggedIn(login) && reachesHost ? hostname : host;
+      }
+      // The remote that names the project, as in RepositoryIdentityResolver.
+      const remotes = yield* listRemotes(cwd);
+      const url = (
+        remotes.find(({ name }) => name === "upstream") ??
+        remotes.find(({ name }) => name === "origin") ??
+        remotes[0]
+      )?.url;
+      const alias = url && isSshRemoteUrl(url) ? parseGitRemoteHost(url)?.hostname : undefined;
+      if (alias === undefined) return host;
+      const login = yield* decodeSavedLogin(hosts[alias]);
+      // Compared whole: a port or folder in `api_host` may be another GitLab on the same machine.
+      const isSameServer = login?.api_host === host && !login.subfolder;
+      return isLoggedIn(login) && isSameServer ? alias : host;
+    },
+    (effect, host) => Effect.orElseSucceed(effect, () => host),
+  );
+
+  // With no host named, glab picks one from the checkout's remotes.
+  const checkoutHasOtherHost = (cwd: string) =>
+    listRemotes(cwd).pipe(
+      Effect.map((remotes) =>
+        remotes.some(({ url }) => {
+          const remote = parseGitRemoteHost(url);
+          return remote !== null && remote.hostname !== defaultHostname;
+        }),
+      ),
+      Effect.orElseSucceed(() => true),
+    );
+
+  // Untraced: every caller is a named `GitLabCli.*` span already.
+  const run = Effect.fnUntraced(function* (
     input: Parameters<GitLabCli["Service"]["execute"]>[0],
     mapError: (error: VcsError) => GitLabCliError,
-  ) =>
-    process
+  ) {
+    const namedHosts = [input.host, input.callerNamedHost].filter((host) => host !== undefined);
+    const withholdToken =
+      namedHosts.length > 0
+        ? namedHosts.some((host) => hostOf(host) !== defaultGitLabHost)
+        : hasEnvironmentToken(environment) && (yield* checkoutHasOtherHost(input.cwd));
+    // The process error drops stderr, so note here which limit refused the request.
+    let endpointOnly = false;
+    return yield* process
       .run({
         operation: "GitLabCli.execute",
         command: "glab",
         args: input.args,
         cwd: input.cwd,
-        classifyFailure: classifyGlabFailure,
-        notFoundDetail: "Merge request not found.",
+        env: {
+          // glab may otherwise prefer a different checkout remote.
+          ...(input.host === undefined ? {} : { GITLAB_HOST: input.host }),
+          ...(withholdToken ? WITHOUT_ENVIRONMENT_TOKEN : {}),
+        },
+        classifyFailure: (stderr) => {
+          endpointOnly = isEndpointLimit(stderr);
+          return classifyGlabFailure(stderr);
+        },
+        notFoundDetail: RESOURCE_NOT_FOUND,
         timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       })
-      .pipe(Effect.mapError(mapError));
+      .pipe(
+        Effect.mapError((cause) => {
+          const error = mapError(cause);
+          return endpointOnly && error._tag === "GitLabCliRateLimitError"
+            ? new GitLabCliRateLimitError({
+                operation: error.operation,
+                command: error.command,
+                cwd: error.cwd,
+                cause,
+                endpointOnly,
+              })
+            : error;
+        }),
+      );
+  });
 
   const execute: GitLabCli["Service"]["execute"] = (input) =>
     run(input, (error) =>
@@ -452,8 +747,12 @@ export const make = Effect.gen(function* () {
     readonly cwd: string;
     readonly reference: string;
     readonly args: ReadonlyArray<string>;
-  }) =>
-    run(input, (error) =>
+  }) => {
+    // glab takes the host from a merge request URL, not from the checkout.
+    const callerNamedHost = /^https?:\/\//i.test(input.reference)
+      ? hostOf(input.reference)
+      : undefined;
+    return run({ ...input, callerNamedHost }, (error) =>
       GitLabMergeRequestNotFoundError.fromVcsError(
         {
           operation: "execute",
@@ -464,52 +763,111 @@ export const make = Effect.gen(function* () {
         error,
       ),
     );
+  };
+
+  // glab's MR JSON names a fork's source project only by `source_project_id`.
+  const resolveSourceProjectPaths = Effect.fn("GitLabCli.resolveSourceProjectPaths")(function* (
+    cwd: string,
+    records: ReadonlyArray<NormalizedGitLabMergeRequestRecord>,
+    paths: Map<number, string | null>,
+  ) {
+    const ids = new Set<number>();
+    for (const record of records) {
+      const id = record.unresolvedSourceProjectId;
+      if (id !== undefined && !paths.has(id)) ids.add(id);
+    }
+    yield* Effect.forEach(
+      ids,
+      (id) =>
+        execute({ cwd, args: ["api", `projects/${id}`] }).pipe(
+          Effect.flatMap((result) => decodeGitLabProjectPath(result.stdout.trim())),
+          Effect.map((project) => project.path_with_namespace),
+          Effect.orElseSucceed(() => null),
+          Effect.map((path) => void paths.set(id, path)),
+        ),
+      { concurrency: 8, discard: true },
+    );
+    return records.map((record) =>
+      record.unresolvedSourceProjectId === undefined
+        ? record
+        : withSourceProjectPath(record, paths.get(record.unresolvedSourceProjectId) ?? null),
+    );
+  });
 
   return GitLabCli.of({
     execute,
-    listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function (input) {
-      return execute({
-        cwd: input.cwd,
-        args: [
-          "mr",
-          "list",
-          "--source-branch",
-          sourceRefName(input),
-          ...stateArgs(input.state),
-          "--per-page",
-          String(input.limit ?? 20),
-          "--output",
-          "json",
-        ],
-      }).pipe(
-        Effect.map((result) => result.stdout.trim()),
-        Effect.flatMap((raw) =>
-          raw.length === 0
-            ? Effect.succeed([])
-            : Effect.sync(() => decodeGitLabMergeRequestListJson(raw)).pipe(
-                Effect.flatMap((decoded) => {
-                  if (!Result.isSuccess(decoded)) {
-                    return Effect.fail(
-                      new GitLabMergeRequestListDecodeError({
-                        operation: "listMergeRequests",
-                        command: "glab",
-                        cwd: input.cwd,
-                        cause: decoded.failure,
-                      }),
-                    );
-                  }
-
-                  return Effect.succeed(decoded.success.map(toSummaryWithOptionalUpdatedAt));
-                }),
-              ),
-        ),
-      );
+    loginHost,
+    listMergeRequests: Effect.fn("GitLabCli.listMergeRequests")(function* (input) {
+      const limit = input.limit ?? 20;
+      let pageSize = limit;
+      let page = 1;
+      const items: GitLabMergeRequestSummary[] = [];
+      const sourceProjectPaths = input.source?.owner ? new Map<number, string | null>() : null;
+      while (items.length < limit) {
+        // `glab mr list --repo` resolves a bare path on glab's default host; `glab api` keeps
+        // the checkout's host, and lists the same JSON.
+        const args =
+          input.repository === undefined
+            ? [
+                "mr",
+                "list",
+                "--source-branch",
+                sourceRefName(input),
+                ...stateArgs(input.state),
+                "--per-page",
+                String(pageSize),
+                ...(page > 1 ? ["--page", String(page)] : []),
+                "--output",
+                "json",
+              ]
+            : [
+                "api",
+                `projects/${encodeURIComponent(input.repository)}/merge_requests?${new URLSearchParams(
+                  {
+                    source_branch: sourceRefName(input),
+                    state: input.state === "open" ? "opened" : input.state,
+                    per_page: String(pageSize),
+                    page: String(page),
+                  },
+                )}`,
+              ];
+        const result = yield* execute({
+          cwd: input.cwd,
+          args,
+          maxOutputBytes: MERGE_REQUEST_LIST_MAX_BYTES,
+        });
+        if (result.stdoutTruncated && pageSize > 1) {
+          pageSize = Math.max(1, Math.floor(pageSize / 2));
+          page = 1;
+          items.length = 0;
+          continue;
+        }
+        const raw = result.stdout.trim();
+        if (raw.length === 0) break;
+        const decoded = decodeGitLabMergeRequestListJson(raw);
+        if (result.stdoutTruncated || !Result.isSuccess(decoded)) {
+          return yield* new GitLabMergeRequestListDecodeError({
+            operation: "listMergeRequests",
+            command: "glab",
+            cwd: input.cwd,
+            cause: Result.isFailure(decoded) ? decoded.failure : "MR list output was truncated",
+          });
+        }
+        // Only a fork head can match a fork's merge request, so other lookups skip the API calls.
+        const records = sourceProjectPaths
+          ? yield* resolveSourceProjectPaths(input.cwd, decoded.success.records, sourceProjectPaths)
+          : decoded.success.records;
+        items.push(...records.map(toSummaryWithOptionalUpdatedAt));
+        if (page * pageSize >= limit || decoded.success.rawCount < pageSize) break;
+        page += 1;
+      }
+      return items.slice(0, limit);
     }),
     getMergeRequest: Effect.fn("GitLabCli.getMergeRequest")(function (input) {
       return executeMergeRequest({
         cwd: input.cwd,
         reference: input.reference,
-        args: ["mr", "view", "--output", "json", "--", input.reference],
+        args: ["mr", "view", "--output", "json", "--", mergeRequestArgument(input.reference)],
       }).pipe(
         Effect.map((result) => result.stdout.trim()),
         Effect.flatMap((raw) =>
@@ -527,17 +885,38 @@ export const make = Effect.gen(function* () {
                 );
               }
 
-              return Effect.succeed(toSummaryWithOptionalUpdatedAt(decoded.success));
+              return resolveSourceProjectPaths(input.cwd, [decoded.success], new Map()).pipe(
+                Effect.map(([record]) => toSummaryWithOptionalUpdatedAt(record!)),
+              );
             }),
           ),
         ),
       );
     }),
     getRepositoryCloneUrls: Effect.fn("GitLabCli.getRepositoryCloneUrls")(function (input) {
+      const { host, projectPath } = parseRepositoryLookup(input.repository);
       return execute({
         cwd: input.cwd,
-        args: ["api", `projects/${encodeURIComponent(input.repository)}`],
+        ...(host === null ? {} : { callerNamedHost: host }),
+        args: [
+          "api",
+          ...(host === null ? [] : ["--hostname", host]),
+          `projects/${encodeURIComponent(projectPath)}`,
+        ],
       }).pipe(
+        Effect.mapError((error) => {
+          if (
+            error._tag !== "GitLabCliCommandError" ||
+            !isVcsProcessExitError(error.cause) ||
+            error.cause.failureKind !== "not-found"
+          )
+            return error;
+          return new GitLabCliCommandError({
+            ...error,
+            cause: error.cause,
+            userFacingDetail: SourceControlProvider.repositoryNotFoundDetail(input.repository),
+          });
+        }),
         Effect.map((result) => result.stdout.trim()),
         Effect.flatMap((raw) =>
           decodeGitLabRepositoryCloneUrls(raw).pipe(
@@ -558,10 +937,20 @@ export const make = Effect.gen(function* () {
     }),
     createRepository: Effect.fn("GitLabCli.createRepository")(function (input) {
       const { namespacePath, projectPath } = parseRepositoryPath(input.repository);
+      // glab rejects ports and IPv6 in --hostname but accepts them in GITLAB_HOST.
+      const useEnvironment = input.expectedHost?.includes(":");
+      const api =
+        input.expectedHost && !useEnvironment ? ["api", "--hostname", input.expectedHost] : ["api"];
+      // Pinning the default must not relax the checkout's environment-token precautions.
+      const target = {
+        cwd: input.cwd,
+        host: useEnvironment ? input.expectedHost : undefined,
+        callerNamedHost: input.expectedHost === defaultGitLabHost ? undefined : input.expectedHost,
+      };
       const namespaceId: Effect.Effect<number | null, GitLabCliError> = namespacePath
         ? execute({
-            cwd: input.cwd,
-            args: ["api", `namespaces/${encodeURIComponent(namespacePath)}`],
+            ...target,
+            args: [...api, `namespaces/${encodeURIComponent(namespacePath)}`],
           }).pipe(
             Effect.map((result) => result.stdout.trim()),
             Effect.flatMap((raw) =>
@@ -585,9 +974,9 @@ export const make = Effect.gen(function* () {
       return namespaceId.pipe(
         Effect.flatMap((resolvedNamespaceId) =>
           execute({
-            cwd: input.cwd,
+            ...target,
             args: [
-              "api",
+              ...api,
               "--method",
               "POST",
               "projects",
@@ -621,26 +1010,63 @@ export const make = Effect.gen(function* () {
         Effect.map(normalizeRepositoryCloneUrls),
       );
     }),
-    createMergeRequest: Effect.fn("GitLabCli.createMergeRequest")(function (input) {
-      const sourceProject = sourceProjectIdentifier(input.source);
-      return execute({
+    createMergeRequest: Effect.fn("GitLabCli.createMergeRequest")(function* (input) {
+      // A confined glab (Snap) has a private /tmp, so it cannot open the server's body file.
+      const description = yield* fileSystem.readFileString(input.bodyFile).pipe(
+        Effect.mapError(
+          (cause) =>
+            new GitLabMergeRequestBodyReadError({
+              operation: "createMergeRequest",
+              command: "glab",
+              cwd: input.cwd,
+              cause,
+            }),
+        ),
+      );
+      let project = ":fullpath";
+      let targetProjectId: number | undefined;
+      if (input.source?.repository || input.source?.owner) {
+        const result = yield* execute({ cwd: input.cwd, args: ["api", "projects/:fullpath"] });
+        const targetProject = yield* decodeGitLabMergeRequestProject(result.stdout).pipe(
+          Effect.mapError(
+            (cause) =>
+              new GitLabRepositoryDecodeError({
+                operation: "createMergeRequest",
+                command: "glab",
+                cwd: input.cwd,
+                cause,
+              }),
+          ),
+        );
+        project = encodeURIComponent(
+          input.source.repository ?? `${input.source.owner}/${targetProject.path}`,
+        );
+        targetProjectId = targetProject.id;
+      }
+      const { stdout } = yield* execute({
         cwd: input.cwd,
         args: [
           "api",
           "--method",
           "POST",
-          "projects/:fullpath/merge_requests",
+          `projects/${project}/merge_requests`,
           "--raw-field",
           `source_branch=${sourceRefName(input)}`,
           "--raw-field",
           `target_branch=${input.target?.refName ?? input.baseBranch}`,
-          ...(sourceProject ? ["--raw-field", `source_project_id=${sourceProject}`] : []),
+          ...(targetProjectId === undefined
+            ? []
+            : ["--raw-field", `target_project_id=${targetProjectId}`]),
           "--raw-field",
-          `title=${input.title}`,
+          `title=${input.draft === true ? draftTitle(input.title) : input.title}`,
           "--field",
-          `description=@${input.bodyFile}`,
+          "description=@-",
         ],
-      }).pipe(Effect.asVoid);
+        stdin: description,
+      });
+      // Creation already succeeded. An unreadable reply falls back to branch lookup.
+      const decoded = decodeGitLabMergeRequestJson(stdout.trim());
+      return Result.isSuccess(decoded) ? decoded.success : undefined;
     }),
     getDefaultBranch: Effect.fn("GitLabCli.getDefaultBranch")(function (input) {
       return execute({
@@ -668,7 +1094,7 @@ export const make = Effect.gen(function* () {
       return executeMergeRequest({
         cwd: input.cwd,
         reference: input.reference,
-        args: ["mr", "checkout", "--", input.reference],
+        args: ["mr", "checkout", "--", mergeRequestArgument(input.reference)],
       }).pipe(Effect.asVoid);
     }),
   });

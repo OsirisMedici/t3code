@@ -1,10 +1,43 @@
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
-import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
+import {
+  resolveMarkdownMediaPreview,
+  type ExpandedImageItem,
+  type ExpandedImagePreview,
+} from "./ExpandedImagePreview";
+import { pullRequestMediaResource } from "@t3tools/client-runtime/pull-request-markdown";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
 
 export const markdownImageItems = new WeakMap<Element, ExpandedImageItem>();
+
+export async function resolveMarkdownImageGallery(
+  gallery: ExpandedImagePreview,
+  input: Omit<Parameters<typeof resolveMarkdownMediaPreview>[0], "source">,
+): Promise<ExpandedImagePreview> {
+  const images = await Promise.all(
+    gallery.images.map(async (item) => {
+      if (item.actionsSource?.asset || !item.originalUrl || !input.sourceControlMedia || !input.cwd)
+        return item;
+      if (
+        !pullRequestMediaResource(
+          item.originalUrl,
+          input.cwd,
+          input.sourceControlMediaRepository,
+          input.sourceControlMediaHost,
+        )
+      )
+        return item;
+      try {
+        const resolved = await resolveMarkdownMediaPreview({ ...input, source: item.originalUrl });
+        return resolved?.images[0] ?? item;
+      } catch {
+        return item;
+      }
+    }),
+  );
+  return { ...gallery, images };
+}
 
 export function markdownImageGallery(
   element: Element,
@@ -46,4 +79,28 @@ export function markdownImageGallery(
     }
   }
   return index < 0 ? { images: [selected], index: 0 } : { images, index };
+}
+
+/**
+ * Widens the single-image preview of an image in an expanded tool row to the images its group
+ * viewed. Built from the group's entries: its thumbnail strip can be virtualized out of the DOM.
+ */
+export function workGroupImageGallery(
+  viewedImages: ReadonlyArray<{ readonly path: string; readonly item: ExpandedImageItem | null }>,
+  clickedPath: string | null,
+  preview: ExpandedImagePreview,
+): ExpandedImagePreview {
+  const selected = preview.images[preview.index];
+  if (preview.images.length !== 1 || !selected) return preview;
+  const images: ExpandedImageItem[] = [];
+  let index = -1;
+  for (const viewed of viewedImages) {
+    if (viewed.path === clickedPath) {
+      index = images.length;
+      images.push(selected);
+    } else if (viewed.item) {
+      images.push(viewed.item);
+    }
+  }
+  return index < 0 ? preview : { images, index };
 }

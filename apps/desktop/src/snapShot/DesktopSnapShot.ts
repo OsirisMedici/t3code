@@ -1,33 +1,36 @@
-// @effect-diagnostics globalTimers:off -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
+// oxlint-disable effecttsgo/global-timers -- Capture timeouts and Electron overlay animation timers run at native callback boundaries outside Effect fibers.
 
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import {
-  DEFAULT_CLIENT_SETTINGS,
   DesktopPendingSnapShot,
-  isModifierPairShortcut,
-  snapShotModifierPairLabel,
-  snapShotShortcutModifierPair,
+  DesktopSnapShotSetupAction,
   type DesktopSnapShot as DesktopSnapShotValue,
   type DesktopSnapShotShortcutAvailability,
   type DesktopSnapShotState,
-  DesktopSnapShotSetupAction,
   type DesktopCaptureConfigRequest,
   type DesktopCaptureConfigPreview,
   type DesktopCaptureConfigApplied,
+  type DesktopSnapShotEvent,
+  type DesktopSnapShotId,
+} from "@t3tools/contracts/ipc";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  isModifierPairShortcut,
+  snapShotModifierPairLabel,
+  snapShotShortcutModifierPair,
   type ClientSettings,
   type SnapShotModifier,
   type SnapShotModifierPairShortcut,
   type SnapShotShortcut,
-  type DesktopSnapShotEvent,
-  type DesktopSnapShotId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -50,6 +53,7 @@ import { niriSocketPath } from "./NiriSnapShot.ts";
 import { CaptureShortcutConfig, niriCaptureConfigPath } from "./CaptureShortcutConfig.ts";
 import type { PortalCaptureShortcut } from "./PortalCaptureShortcut.ts";
 import {
+  CaptureSetupRequiredError,
   isGnomeCaptureSession,
   niriCaptureBinding,
   portalShortcutTrigger,
@@ -93,6 +97,8 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { readImageDimensions } from "@t3tools/shared/imageDimensions";
 
+const isCaptureSetupRequiredError = Schema.is(CaptureSetupRequiredError);
+
 const MAX_CAPTURE_WIDTH = 2_560;
 const MAX_CAPTURE_HEIGHT = 1_600;
 const SHORTCUT_COOLDOWN_NS = 200_000_000n;
@@ -128,6 +134,7 @@ const DesktopSnapShotOperation = Schema.Literals([
   "disabled",
   "no-window-selected",
   "window-unavailable",
+  "setup-required",
   "capture",
 ]);
 
@@ -155,6 +162,8 @@ export class DesktopSnapShotError extends Schema.TaggedError<DesktopSnapShotErro
         return "No window was selected.";
       case "window-unavailable":
         return "The active window is not available for capture.";
+      case "setup-required":
+        return "Finish SnapShot setup in Settings → SnapShots.";
       case "capture":
         return "Could not capture the active window.";
     }
@@ -163,10 +172,21 @@ export class DesktopSnapShotError extends Schema.TaggedError<DesktopSnapShotErro
 
 const isDesktopSnapShotError = Schema.is(DesktopSnapShotError);
 
+class SnapShotShortcutError extends Schema.TaggedError<SnapShotShortcutError>()(
+  "SnapShotShortcutError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not register the SnapShot shortcut.";
+  }
+}
+
+const shortcutFailure = (cause: unknown) => new SnapShotShortcutError({ cause });
+
 function captureFailure(cause: unknown, captureId?: string): DesktopSnapShotError {
-  return isDesktopSnapShotError(cause)
-    ? cause
-    : new DesktopSnapShotError({ operation: "capture", captureId, cause });
+  if (isDesktopSnapShotError(cause)) return cause;
+  const operation = isCaptureSetupRequiredError(cause) ? "setup-required" : "capture";
+  return new DesktopSnapShotError({ operation, captureId, cause });
 }
 
 export class DesktopSnapShot extends Context.Service<
@@ -245,9 +265,14 @@ export class DesktopSnapShotSetupError extends Schema.TaggedError<DesktopSnapSho
     if (this.action === "preview-config" || this.action === "apply-config") {
       if (this.reason === "unsupported-session")
         return "Config setup requires a Niri or Hyprland session.";
-      return this.action === "preview-config"
-        ? "Couldn't prepare your capture shortcut changes."
-        : "Couldn't save your capture shortcut.";
+      const summary =
+        this.action === "preview-config"
+          ? "Couldn't prepare your capture shortcut changes."
+          : "Couldn't save your capture shortcut.";
+      // Only the message crosses IPC, and the config steps throw the reason the user needs.
+      return this.cause instanceof Error && this.cause.message
+        ? `${summary} ${this.cause.message}`
+        : summary;
     }
     const kde = this.action === "install-kde-helper" || this.action === "remove-kde-helper";
     const hyprland =
@@ -269,7 +294,11 @@ export class DesktopSnapShotSetupError extends Schema.TaggedError<DesktopSnapSho
 
 function macCommandFailure(cause: unknown) {
   const failure = Predicate.isObject(cause) ? cause : {};
-  if ("killed" in failure && failure.killed === true) return { status: "timed-out" } as const;
+  if (
+    ("killed" in failure && failure.killed === true) ||
+    ("code" in failure && failure.code === "ABORT_ERR")
+  )
+    return { status: "timed-out" } as const;
   return "code" in failure && typeof failure.code === "number"
     ? ({ status: "exited", exitCode: failure.code } as const)
     : ({ status: "failed" } as const);
@@ -439,6 +468,7 @@ async function captureSource({
   accessibilityProcessPool,
   regionSnapShotPool,
   prepareReveal,
+  workingPopout,
   onLinuxFeedback,
 }: {
   mode: DesktopSnapShotState["mode"];
@@ -454,6 +484,7 @@ async function captureSource({
   accessibilityProcessPool: AccessibilityProcessPool;
   regionSnapShotPool: RegionSnapShotPool;
   prepareReveal: () => Promise<void>;
+  workingPopout: Electron.BrowserWindow | undefined;
   onLinuxFeedback: (feedback: LinuxCaptureFeedback) => void;
 }) {
   let active: ActiveWindow | undefined;
@@ -462,6 +493,7 @@ async function captureSource({
   let linuxActivationFailure: { readonly cause: unknown } | undefined;
   const destinationWindow =
     Electron.BrowserWindow.getFocusedWindow() ??
+    workingPopout ??
     Electron.BrowserWindow.getAllWindows().find((window) => !window.isDestroyed());
   const destinationWindowBounds = destinationWindow?.getBounds();
   {
@@ -478,11 +510,10 @@ async function captureSource({
       if (!active) {
         throw new DesktopSnapShotError({ operation: "window-unavailable", captureId });
       }
-      ({ source, png } = await captureMacWindowSnapshot(
-        active,
-        imageTempPath,
-        snapShotThumbnailSize(active),
-      ));
+      ({ active, source, png } = await captureMacWindowSnapshot(active, imageTempPath, {
+        width: MAX_CAPTURE_WIDTH,
+        height: MAX_CAPTURE_HEIGHT,
+      }));
       imageTempReady = true;
     } else if (mode === "direct") {
       if (!active) {
@@ -491,7 +522,6 @@ async function captureSource({
       ({ source, png } = await captureRegionWindowSnapshot(
         regionSnapShotPool,
         active,
-        snapShotFlashBounds(active, platform),
         snapShotThumbnailSize(active),
       ));
     } else {
@@ -530,7 +560,7 @@ async function captureSource({
       }
     }
     const accessibleIdentity = active
-      ? { ...active, bounds: snapShotFlashBounds(active, platform) }
+      ? active
       : linuxWindow?.processId
         ? {
             title: linuxWindow.title,
@@ -746,7 +776,7 @@ export const make = Effect.gen(function* () {
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const crypto = yield* Crypto.Crypto;
+  const random = yield* SecureRandom.SecureRandom;
   const settingsRef = yield* Ref.make(DEFAULT_CLIENT_SETTINGS);
   const stateRef = yield* Ref.make<DesktopSnapShotState>({
     mode: captureMode(environment.platform),
@@ -757,6 +787,8 @@ export const make = Effect.gen(function* () {
   });
   const snapshotMutex = yield* Semaphore.make(1);
   const configurationMutex = yield* Semaphore.make(1);
+  // Early IPC reads wait for saved shortcut state; later permission dialogs must not block them.
+  const startupReady = yield* Latch.make(true);
   const context = yield* Effect.context<
     DesktopEnvironment.DesktopEnvironment | DesktopWindow.DesktopWindow
   >();
@@ -764,6 +796,8 @@ export const make = Effect.gen(function* () {
   const captureDirectory = path.join(environment.stateDir, "snap-shots");
   const linuxAppId = environment.linuxDesktopEntryName.replace(/\.desktop$/, "");
   const home = yield* HostProcess.HomeDirectory;
+  // Shell discovery can replace XDG_CURRENT_DESKTOP after startup, so read the live env per state.
+  const hostEnv = yield* HostProcess.Environment;
   let shortcutVerified = false;
   const gnomeSetupPaths = {
     bundle: environment.isPackaged
@@ -794,6 +828,16 @@ export const make = Effect.gen(function* () {
     dataHome: path.dirname(environment.linuxApplicationsDir),
   };
   const shiftShortcutWorkerPath = path.join(__dirname, "snapShot", "GlobalShiftShortcutWorker.cjs");
+  const macModifierPairHelperPath = environment.isPackaged
+    ? path.join(environment.resourcesPath, "mac-modifier-pair", "t3-mac-modifier-pair")
+    : path.join(
+        environment.rootDir,
+        "native",
+        "mac-modifier-pair",
+        "build",
+        environment.processArch,
+        "t3-mac-modifier-pair",
+      );
   const shortcutConfig = new CaptureShortcutConfig(home);
   const accessibilityWorkerPath = path.join(
     __dirname,
@@ -840,7 +884,12 @@ export const make = Effect.gen(function* () {
     onFailure: (error: Error) => void,
   ) =>
     environment.platform === "darwin"
-      ? startMacModifierPairShortcutProcess(modifier, onTrigger, onFailure)
+      ? startMacModifierPairShortcutProcess(
+          modifier,
+          onTrigger,
+          onFailure,
+          macModifierPairHelperPath,
+        )
       : startGlobalShiftShortcutProcess(shiftShortcutWorkerPath, modifier, onTrigger, onFailure);
 
   const releaseShortcut = () => {
@@ -892,7 +941,7 @@ export const make = Effect.gen(function* () {
   const prepareCapture = Effect.fn("desktop.snapShot.prepareCapture")(function* (
     settings: ClientSettings,
   ) {
-    const id = yield* crypto.randomUUIDv4().pipe(Effect.mapError((cause) => captureFailure(cause)));
+    const id = yield* random.uuidV4().pipe(Effect.mapError((cause) => captureFailure(cause)));
     const mode = captureMode(environment.platform);
     if (mode === "unavailable") {
       return yield* new DesktopSnapShotError({ operation: "unsupported", captureId: id });
@@ -905,6 +954,7 @@ export const make = Effect.gen(function* () {
       flash.dispose();
       transition.dispose();
       yield* fileSystem.makeDirectory(captureDirectory, { recursive: true });
+      const workingPopout = Option.getOrUndefined(yield* desktopWindow.workingThreadPopout);
       yield* emit({ type: "requested", id: id as DesktopSnapShotId });
       const snapshot = yield* Effect.tryPromise({
         try: () =>
@@ -922,6 +972,7 @@ export const make = Effect.gen(function* () {
             accessibilityProcessPool,
             regionSnapShotPool,
             prepareReveal: () => runPromise(desktopWindow.prepareCaptureReveal),
+            workingPopout,
             onLinuxFeedback: (feedback) => {
               linuxFeedback = { id, feedback };
             },
@@ -938,7 +989,7 @@ export const make = Effect.gen(function* () {
       if (snapshot.animationStarted) {
         yield* emit({ type: "started", id: id as DesktopSnapShotId });
       } else {
-        yield* desktopWindow.activate.pipe(Effect.ignoreCause);
+        yield* desktopWindow.activateForCapture.pipe(Effect.ignoreCause);
       }
       return { id, capturedAt, ...snapshot };
     }).pipe(Effect.mapError((cause) => captureFailure(cause, id)));
@@ -1042,6 +1093,7 @@ export const make = Effect.gen(function* () {
   const checkShortcut = Effect.fn("desktop.snapShot.checkShortcut")(function* (
     shortcut: SnapShotShortcut,
   ) {
+    yield* startupReady.await;
     const mode = captureMode(environment.platform);
     if (mode === "unavailable") {
       return { available: false, message: "SnapShots are not supported on this platform." };
@@ -1062,13 +1114,15 @@ export const make = Effect.gen(function* () {
       if (mode === "portal") {
         return { available: false, message: WAYLAND_MODIFIER_PAIR_UNAVAILABLE_MESSAGE };
       }
-      const available = yield* Effect.tryPromise(() =>
-        startPairShortcutProcess(
-          snapShotShortcutModifierPair(shortcut),
-          () => undefined,
-          () => undefined,
-        ),
-      ).pipe(
+      const available = yield* Effect.tryPromise({
+        try: () =>
+          startPairShortcutProcess(
+            snapShotShortcutModifierPair(shortcut),
+            () => undefined,
+            () => undefined,
+          ),
+        catch: shortcutFailure,
+      }).pipe(
         Effect.tap((stop) => Effect.sync(stop)),
         Effect.as(true),
         Effect.orElseSucceed(() => false),
@@ -1083,7 +1137,10 @@ export const make = Effect.gen(function* () {
     const systemConflict = snapShotShortcutSystemConflict(shortcut);
     if (systemConflict) return { available: false, message: systemConflict };
     if (mode === "portal") {
-      return yield* Effect.try(() => portalShortcutTrigger(shortcut)).pipe(
+      return yield* Effect.try({
+        try: () => portalShortcutTrigger(shortcut),
+        catch: shortcutFailure,
+      }).pipe(
         Effect.match({
           onSuccess: () => ({
             available: true,
@@ -1193,13 +1250,16 @@ export const make = Effect.gen(function* () {
       return;
     }
     if (mode === "portal" && niriSocketPath()) {
-      const registered = yield* Effect.tryPromise(async () => {
-        const { startNiriCaptureShortcut } = await import("./NiriCaptureShortcut.ts");
-        return startNiriCaptureShortcut(linuxAppId, onCurrentShortcut, () => {
-          void runPromise(
-            setShortcutFailure("The Niri capture endpoint disconnected. Restart T3 Code."),
-          ).catch(() => undefined);
-        });
+      const registered = yield* Effect.tryPromise({
+        try: async () => {
+          const { startNiriCaptureShortcut } = await import("./NiriCaptureShortcut.ts");
+          return startNiriCaptureShortcut(linuxAppId, onCurrentShortcut, () => {
+            void runPromise(
+              setShortcutFailure("The Niri capture endpoint disconnected. Restart T3 Code."),
+            ).catch(() => undefined);
+          });
+        },
+        catch: shortcutFailure,
       }).pipe(
         Effect.tap((stop) =>
           Effect.sync(() => {
@@ -1240,32 +1300,36 @@ export const make = Effect.gen(function* () {
         mode,
         shortcut,
         shortcutRegistered: false,
+        ...(hyprland ? { shortcutActionRegistered: false } : {}),
         shortcutMessage: null,
         message: null,
       });
-      yield* Effect.tryPromise(async () => {
-        const { PortalCaptureShortcut } = await import("./PortalCaptureShortcut.ts");
-        return new PortalCaptureShortcut(
-          linuxAppId,
-          isModifierPairShortcut(shortcut)
-            ? {
-                key: "2",
-                ctrlKey: true,
-                modKey: false,
-                altKey: false,
-                shiftKey: true,
-                metaKey: false,
-              }
-            : shortcut,
-          onCurrentShortcut,
-          () => {
-            if (generation !== shortcutGeneration) return;
-            shortcutVerified = false;
-            void runPromise(emit({ type: "shortcut-changed" })).catch(() => undefined);
-          },
-          undefined,
-          hyprland,
-        );
+      yield* Effect.tryPromise({
+        try: async () => {
+          const { PortalCaptureShortcut } = await import("./PortalCaptureShortcut.ts");
+          return new PortalCaptureShortcut(
+            linuxAppId,
+            isModifierPairShortcut(shortcut)
+              ? {
+                  key: "2",
+                  ctrlKey: true,
+                  modKey: false,
+                  altKey: false,
+                  shiftKey: true,
+                  metaKey: false,
+                }
+              : shortcut,
+            onCurrentShortcut,
+            () => {
+              if (generation !== shortcutGeneration) return;
+              shortcutVerified = false;
+              void runPromise(emit({ type: "shortcut-changed" })).catch(() => undefined);
+            },
+            undefined,
+            hyprland,
+          );
+        },
+        catch: shortcutFailure,
       }).pipe(
         Effect.tap((registration) =>
           Effect.sync(() => {
@@ -1287,15 +1351,21 @@ export const make = Effect.gen(function* () {
 
     let registered = false;
     if (isModifierPairShortcut(shortcut)) {
-      registered = yield* Effect.tryPromise(() =>
-        startPairShortcutProcess(snapShotShortcutModifierPair(shortcut), onCurrentShortcut, () => {
-          void pipe(
-            snapShotShortcutRegistrationFailureMessage(shortcut, environment.platform),
-            setShortcutFailure,
-            runPromise,
-          ).catch(() => undefined);
-        }),
-      ).pipe(
+      registered = yield* Effect.tryPromise({
+        try: () =>
+          startPairShortcutProcess(
+            snapShotShortcutModifierPair(shortcut),
+            onCurrentShortcut,
+            () => {
+              void Function.pipe(
+                snapShotShortcutRegistrationFailureMessage(shortcut, environment.platform),
+                setShortcutFailure,
+                runPromise,
+              ).catch(() => undefined);
+            },
+          ),
+        catch: shortcutFailure,
+      }).pipe(
         Effect.tap((stop) =>
           Effect.sync(() => {
             stopShiftShortcut = stop;
@@ -1387,11 +1457,10 @@ export const make = Effect.gen(function* () {
             });
           yield* Effect.tryPromise({
             try: () =>
-              captureMacWindowSnapshot(
-                active,
-                path.join(directory, "test.png"),
-                snapShotThumbnailSize(active),
-              ),
+              captureMacWindowSnapshot(active, path.join(directory, "test.png"), {
+                width: MAX_CAPTURE_WIDTH,
+                height: MAX_CAPTURE_HEIGHT,
+              }),
             catch: (cause) =>
               new DesktopSnapShotSetupError({
                 action,
@@ -1483,7 +1552,10 @@ export const make = Effect.gen(function* () {
     if (action === "retry-shortcut") {
       const currentPortal = portalShortcut;
       if (currentPortal?.hasSession && !currentPortal.state.shortcutPending) {
-        yield* Effect.tryPromise(() => currentPortal.configure()).pipe(
+        yield* Effect.tryPromise({
+          try: () => currentPortal.configure(),
+          catch: shortcutFailure,
+        }).pipe(
           Effect.mapError(
             (error) =>
               new DesktopSnapShotSetupError({
@@ -1559,7 +1631,8 @@ export const make = Effect.gen(function* () {
 
   return DesktopSnapShot.of({
     initialize: configurationMutex.withPermits(1)(
-      clientSettings.get.pipe(
+      startupReady.close.pipe(
+        Effect.andThen(clientSettings.get),
         Effect.flatMap((stored) =>
           applySettings(
             Option.getOrElse(stored, () => DEFAULT_CLIENT_SETTINGS),
@@ -1567,6 +1640,7 @@ export const make = Effect.gen(function* () {
           ),
         ),
         Effect.ignore,
+        Effect.ensuring(startupReady.open),
       ),
     ),
     configure,
@@ -1574,12 +1648,15 @@ export const make = Effect.gen(function* () {
     setup,
     previewConfig,
     applyConfig,
-    state: Ref.get(stateRef).pipe(
+    state: startupReady.whenOpen(Ref.get(stateRef)).pipe(
       Effect.flatMap((state) =>
         state.mode === "portal"
-          ? Effect.tryPromise(async () => {
-              const { getLinuxCaptureSupport } = await import("./LinuxSnapShot.ts");
-              return getLinuxCaptureSupport(linuxAppId);
+          ? Effect.tryPromise({
+              try: async () => {
+                const { getLinuxCaptureSupport } = await import("./LinuxSnapShot.ts");
+                return getLinuxCaptureSupport(linuxAppId);
+              },
+              catch: (cause) => new DesktopSnapShotError({ operation: "unsupported", cause }),
             }).pipe(
               Effect.map((support) => ({ ...state, ...support })),
               Effect.catch((error) =>
@@ -1617,7 +1694,8 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const linuxDesktop =
             state.mode === "portal"
-              ? process.env.XDG_CURRENT_DESKTOP?.toLowerCase()
+              ? (hostEnv.XDG_CURRENT_DESKTOP ?? "")
+                  .toLowerCase()
                   .split(":")
                   .find(
                     (name) =>
@@ -1677,7 +1755,7 @@ export const make = Effect.gen(function* () {
     ),
     checkShortcut,
     setShortcutSuppressed,
-    capture,
+    capture: startupReady.whenOpen(capture),
     listPending: fileSystem.readDirectory(captureDirectory).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
